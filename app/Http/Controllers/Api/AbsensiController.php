@@ -36,7 +36,7 @@ class AbsensiController extends Controller
             ->whereDate('tanggal', $tanggal)
             ->first();
 
-        $jadwal = $user->resolveWorkSchedule($tanggal);
+        $jadwal = $this->recorder->scheduleFor($user, $tanggal, $absensi);
 
         return response()->json([
             'tanggal' => $tanggal,
@@ -44,12 +44,13 @@ class AbsensiController extends Controller
             // Boolean eksplisit supaya klien tidak perlu menebak dari jam.
             'is_late' => (bool) ($absensi && ($absensi->status === 'terlambat' || (int) $absensi->menit_terlambat > 0)),
             'menit_terlambat' => (int) ($absensi?->menit_terlambat ?? 0),
+            'menit_pulang_awal' => $absensi?->menit_pulang_awal,
             'jam_masuk' => $absensi?->jam_masuk,
             'istirahat_mulai' => $absensi?->istirahat_mulai,
             'istirahat_selesai' => $absensi?->istirahat_selesai,
             'jam_pulang' => $absensi?->jam_pulang,
-            'schedule_in' => $jadwal->jam_masuk ?? null,
-            'schedule_out' => $jadwal->jam_pulang ?? null,
+            'schedule_in' => $jadwal['jam_masuk'],
+            'schedule_out' => $jadwal['jam_pulang'],
             'locations' => $this->allowedLocations($user),
         ]);
     }
@@ -95,6 +96,7 @@ class AbsensiController extends Controller
                 'status' => $a->status,
                 'is_late' => $a->status === 'terlambat' || (int) $a->menit_terlambat > 0,
                 'menit_terlambat' => (int) $a->menit_terlambat,
+                'menit_pulang_awal' => $a->menit_pulang_awal,
                 'foto_url' => $a->foto_url,
             ];
         });

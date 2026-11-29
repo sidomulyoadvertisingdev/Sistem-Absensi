@@ -167,4 +167,83 @@ class AbsensiApiTest extends TestCase
         $this->assertSame(0, (int) $absensi->menit_terlambat);
         $this->assertFalse((bool) $absensi->fresh()->terlambat);
     }
+
+    public function test_check_in_within_the_scheduled_minute_and_early_checkout_are_reported_separately(): void
+    {
+        $user = $this->actingKaryawan();
+        WorkSchedule::create([
+            'user_id' => $user->id,
+            'hari' => 'kamis',
+            'jam_masuk' => '08:00:00',
+            'jam_pulang' => '17:00:00',
+            'aktif' => true,
+        ]);
+
+        $recorder = app(AttendanceRecorder::class);
+        $recorder->record($user, '2026-09-10', 'masuk', '08:00:47', requireFoto: false);
+        $record = $recorder->record($user, '2026-09-10', 'pulang', '16:45:00', requireFoto: false);
+
+        $this->assertSame('hadir', $record->status);
+        $this->assertFalse($record->terlambat);
+        $this->getJson('/api/absensi/history?bulan=2026-09')
+            ->assertOk()
+            ->assertJsonPath('data.0.is_late', false)
+            ->assertJsonPath('data.0.menit_terlambat', 0)
+            ->assertJsonPath('data.0.menit_pulang_awal', 15);
+    }
+
+    public function test_overnight_checkout_uses_the_schedule_captured_at_check_in(): void
+    {
+        $user = $this->actingKaryawan();
+        $schedule = WorkSchedule::create([
+            'user_id' => $user->id,
+            'hari' => 'kamis',
+            'jam_masuk' => '15:00:00',
+            'jam_pulang' => '00:00:00',
+            'aktif' => true,
+        ]);
+
+        $recorder = app(AttendanceRecorder::class);
+        $recorder->record($user, '2026-09-10', 'masuk', '15:01:05', requireFoto: false);
+        $schedule->update(['jam_masuk' => '16:00:00', 'jam_pulang' => '23:00:00']);
+
+        $midnight = \Carbon\Carbon::parse('2026-09-11 00:00:00', config('app.attendance_timezone'));
+        $attendanceDate = $recorder->resolveAbsensiDate($user, $midnight, 'pulang');
+        $record = $recorder->record($user, $attendanceDate, 'pulang', '00:00:00', requireFoto: false);
+
+        $this->assertSame('2026-09-10', $attendanceDate);
+        $this->assertSame('terlambat', $record->status);
+        $this->assertSame(1, (int) $record->menit_terlambat);
+        $this->assertSame(0, $record->menit_pulang_awal);
+    }
+
+    public function test_manual_attendance_does_not_count_early_checkout_as_late_check_in(): void
+    {
+        $employee = User::factory()->create([
+            'role' => User::ROLE_KARYAWAN,
+            'schedule_mode' => 'per_hari',
+        ]);
+        WorkSchedule::create([
+            'user_id' => $employee->id,
+            'hari' => 'kamis',
+            'jam_masuk' => '08:00:00',
+            'jam_pulang' => '17:00:00',
+            'aktif' => true,
+        ]);
+
+        $this->actingAs(User::factory()->create(['role' => User::ROLE_ADMIN]));
+        foreach (['masuk' => '08:00', 'pulang' => '16:45'] as $action => $time) {
+            $this->post(route('admin.absensi.store'), [
+                'user_id' => $employee->id,
+                'tanggal' => '2026-09-10',
+                'aksi' => $action,
+                'jam' => $time,
+            ])->assertRedirect(route('admin.absensi'));
+        }
+
+        $record = Absensi::where('user_id', $employee->id)->sole();
+        $this->assertSame('hadir', $record->status);
+        $this->assertSame(15, $record->menit_pulang_awal);
+        $this->assertFalse($record->terlambat);
+    }
 }

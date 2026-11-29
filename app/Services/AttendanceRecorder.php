@@ -63,28 +63,20 @@ class AttendanceRecorder
 
         if (in_array($aksi, ['pulang', 'istirahat_mulai', 'istirahat_selesai'], true)) {
             $kemarin = $now->copy()->subDay()->toDateString();
-            $jadwalKemarin = $user->resolveWorkSchedule($kemarin);
+            $absensiKemarin = Absensi::where('user_id', $user->id)
+                ->whereDate('tanggal', $kemarin)
+                ->first();
 
-            if ($jadwalKemarin
-                && $jadwalKemarin->jam_masuk
-                && $jadwalKemarin->jam_pulang
-                && $jadwalKemarin->jam_pulang <= $jadwalKemarin->jam_masuk
-            ) {
-                // Jam pulang efektif = hari berikutnya (pola Admin\LemburController).
-                $batasAkhir = Carbon::parse("{$kemarin} {$jadwalKemarin->jam_pulang}")
-                    ->addDay()
-                    ->addHours(3);
+            if ($absensiKemarin?->jam_masuk && !$absensiKemarin->jam_pulang) {
+                $jadwal = $this->scheduleFor($user, $kemarin, $absensiKemarin);
+                if ($this->isOvernightShift($jadwal)) {
+                    $batasAkhir = Carbon::parse($kemarin . ' ' . $jadwal['jam_pulang'], $now->getTimezone())
+                        ->addDay()
+                        ->addHours(3);
 
-                $absensiKemarin = Absensi::where('user_id', $user->id)
-                    ->whereDate('tanggal', $kemarin)
-                    ->first();
-
-                if ($absensiKemarin
-                    && $absensiKemarin->jam_masuk
-                    && empty($absensiKemarin->jam_pulang)
-                    && $now->lessThan($batasAkhir)
-                ) {
-                    return $kemarin;
+                    if ($now->lessThan($batasAkhir)) {
+                        return $kemarin;
+                    }
                 }
             }
         }
@@ -137,16 +129,7 @@ class AttendanceRecorder
             ? $this->resolveGeofenceLocation($user, $latitude, $longitude, $accuracy)
             : null;
 
-        $absensi = Absensi::firstOrCreate(
-            [
-                'user_id' => $user->id,
-                'tanggal' => $tanggal,
-            ],
-            [
-                'status' => 'hadir',
-                'menit_terlambat' => 0,
-            ]
-        );
+        $absensi = Absensi::findOrNewForDate($user->id, $tanggal);
 
         if ($absensi->locked) {
             abort(423, 'Absensi pada tanggal tersebut sudah ditutup dan tidak bisa diubah.');
@@ -189,65 +172,75 @@ class AttendanceRecorder
             }
         }
 
-        $jadwal = $user->resolveWorkSchedule($tanggal);
-
-        $menitTerlambat = 0;
-        $status = 'hadir';
-
-        if ($jadwal) {
-            $absensiJamMasuk = $this->normalizeJamInput($absensi->jam_masuk ?? null);
-            $absensiJamPulang = $this->normalizeJamInput($absensi->jam_pulang ?? null);
-            $jadwalJamMasuk = $this->normalizeJamInput($jadwal->jam_masuk ?? null);
-            $jadwalJamPulang = $this->normalizeJamInput($jadwal->jam_pulang ?? null);
-
-            // Shift lintas-tengah-malam: jam pulang (mis. 00:00) berada sebelum
-            // jam masuk (mis. 14:00) sehingga jam pulang efektif = hari berikutnya
-            // (pola sama dengan validasi lembur di Admin\LemburController).
-            $isOvernightShift = $jadwalJamMasuk && $jadwalJamPulang
-                && $jadwalJamPulang <= $jadwalJamMasuk;
-
-            if ($absensiJamMasuk && $jadwalJamMasuk) {
-                $jamMasuk = Carbon::createFromFormat('Y-m-d H:i:s', $tanggal . ' ' . $absensiJamMasuk);
-                $batasMasuk = Carbon::createFromFormat('Y-m-d H:i:s', $tanggal . ' ' . $jadwalJamMasuk);
-
-                if (!empty($jadwal->toleransi_masuk)) {
-                    $batasMasuk->addMinutes($jadwal->toleransi_masuk);
-                }
-
-                if ($jamMasuk->gt($batasMasuk)) {
-                    $menitTerlambat += (int) round($batasMasuk->diffInMinutes($jamMasuk));
-                }
-            }
-
-            if ($absensiJamPulang && $jadwalJamPulang) {
-                // Jika pulang pukul <= jam masuk pada shift lintas tengah malam
-                // (mis. pulang 00:30, masuk 14:00), jam tercatat setelah tengah
-                // malam -> tanggal pulang digeser +1 hari.
-                $pulangHariBerikut = $isOvernightShift && $absensiJamPulang <= $jadwalJamMasuk;
-
-                $jamPulang = Carbon::createFromFormat('Y-m-d H:i:s', $tanggal . ' ' . $absensiJamPulang)
-                    ->addDays($pulangHariBerikut ? 1 : 0);
-
-                $batasPulang = Carbon::createFromFormat('Y-m-d H:i:s', $tanggal . ' ' . $jadwalJamPulang)
-                    ->addDays($isOvernightShift ? 1 : 0);
-
-                if ($jamPulang->lt($batasPulang)) {
-                    $menitTerlambat += (int) round($jamPulang->diffInMinutes($batasPulang));
-                }
-            }
-
-            $status = $menitTerlambat > 0 ? 'terlambat' : 'hadir';
-        }
-
-        $absensi->menit_terlambat = $menitTerlambat;
-        $absensi->status = $status;
-        // Jaga kolom boolean `terlambat` tetap sinkron dengan status — sebelumnya
-        // tidak pernah di-update sehingga nilainya selalu basi (default false).
-        $absensi->terlambat = $status === 'terlambat';
-
+        $this->applySchedule($user, $absensi);
         $absensi->save();
 
         return $absensi;
+    }
+
+    /**
+     * Use the schedule captured for this attendance whenever it is available.
+     *
+     * @return array{jam_masuk: ?string, jam_pulang: ?string, toleransi_masuk: int}
+     */
+    public function scheduleFor(User $user, string $tanggal, ?Absensi $absensi = null): array
+    {
+        if ($absensi?->jadwal_snapshot !== null) {
+            return $absensi->jadwal_snapshot;
+        }
+
+        $jadwal = $user->resolveWorkSchedule($tanggal);
+
+        return [
+            'jam_masuk' => $this->normalizeJamInput($jadwal?->jam_masuk),
+            'jam_pulang' => $this->normalizeJamInput($jadwal?->jam_pulang),
+            'toleransi_masuk' => (int) ($jadwal?->toleransi_masuk ?? 0),
+        ];
+    }
+
+    public function applySchedule(User $user, Absensi $absensi): void
+    {
+        $tanggal = $absensi->tanggal->toDateString();
+        $jadwal = $this->scheduleFor($user, $tanggal, $absensi);
+        $absensi->jadwal_snapshot = $jadwal;
+
+        $jamMasuk = $this->normalizeJamInput($absensi->jam_masuk);
+        $jamPulang = $this->normalizeJamInput($absensi->jam_pulang);
+        $at = fn (string $jam) => Carbon::parse($tanggal . ' ' . $jam, config('app.attendance_timezone'));
+        $menitTerlambat = 0;
+        $menitPulangAwal = null;
+
+        if ($jamMasuk && $jadwal['jam_masuk']) {
+            // Compare at the same minute precision shown in the attendance UI.
+            $batasMasuk = $at($jadwal['jam_masuk'])->startOfMinute()->addMinutes($jadwal['toleransi_masuk']);
+            $menitTerlambat = max(0, (int) $batasMasuk->diffInMinutes($at($jamMasuk)->startOfMinute()));
+        }
+
+        if ($jamPulang && $jadwal['jam_pulang']) {
+            $pulang = $at($jamPulang)->startOfMinute();
+            $batasPulang = $at($jadwal['jam_pulang'])->startOfMinute();
+
+            if ($this->isOvernightShift($jadwal)) {
+                $batasPulang->addDay();
+                if ($jamPulang < ($jamMasuk ?? $jadwal['jam_masuk'])) {
+                    $pulang->addDay();
+                }
+            }
+
+            $menitPulangAwal = max(0, (int) $pulang->diffInMinutes($batasPulang));
+        }
+
+        $absensi->menit_terlambat = $menitTerlambat;
+        $absensi->menit_pulang_awal = $menitPulangAwal;
+        $absensi->terlambat = $menitTerlambat > 0;
+        $absensi->status = $absensi->terlambat ? 'terlambat' : 'hadir';
+    }
+
+    private function isOvernightShift(array $jadwal): bool
+    {
+        return $jadwal['jam_masuk'] !== null
+            && $jadwal['jam_pulang'] !== null
+            && $jadwal['jam_pulang'] <= $jadwal['jam_masuk'];
     }
 
     /**

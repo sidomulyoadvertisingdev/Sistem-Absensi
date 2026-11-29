@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Models\Absensi;
 use App\Models\Submission;
 use App\Notifications\SubmissionStatusNotification;
+use App\Services\AttendanceRecorder;
 use Carbon\Carbon;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -144,83 +145,8 @@ class SubmissionController extends Controller
 
         $absensi->jam_pulang = $approvedAt->format('H:i:s');
 
-        $jadwal = $user->resolveWorkSchedule($tanggal);
-        $menitTerlambat = 0;
-        $status = 'hadir';
-
-        if ($jadwal) {
-            $absensiJamMasuk = $this->normalizeJamInput($absensi->jam_masuk);
-            $absensiJamPulang = $this->normalizeJamInput($absensi->jam_pulang);
-            $jadwalJamMasuk = $this->normalizeJamInput($jadwal->jam_masuk ?? null);
-            $jadwalJamPulang = $this->normalizeJamInput($jadwal->jam_pulang ?? null);
-
-            // Shift lintas-tengah-malam (mis. masuk 14:00 pulang 00:00).
-            $isOvernightShift = $jadwalJamMasuk && $jadwalJamPulang
-                && $jadwalJamPulang <= $jadwalJamMasuk;
-
-            if ($absensiJamMasuk && $jadwalJamMasuk) {
-                $jamMasuk = Carbon::createFromFormat('Y-m-d H:i:s', $tanggal . ' ' . $absensiJamMasuk);
-                $batasMasuk = Carbon::createFromFormat('Y-m-d H:i:s', $tanggal . ' ' . $jadwalJamMasuk);
-
-                if (!empty($jadwal->toleransi_masuk)) {
-                    $batasMasuk->addMinutes((int) $jadwal->toleransi_masuk);
-                }
-
-                if ($jamMasuk->gt($batasMasuk)) {
-                    $menitTerlambat += $batasMasuk->diffInMinutes($jamMasuk);
-                }
-            }
-
-            if ($absensiJamPulang && $jadwalJamPulang) {
-                $pulangHariBerikut = $isOvernightShift
-                    && $absensiJamPulang <= $jadwalJamMasuk;
-
-                $jamPulang = Carbon::createFromFormat('Y-m-d H:i:s', $tanggal . ' ' . $absensiJamPulang)
-                    ->addDays($pulangHariBerikut ? 1 : 0);
-
-                $batasPulang = Carbon::createFromFormat('Y-m-d H:i:s', $tanggal . ' ' . $jadwalJamPulang)
-                    ->addDays($isOvernightShift ? 1 : 0);
-
-                if ($jamPulang->lt($batasPulang)) {
-                    $menitTerlambat += $jamPulang->diffInMinutes($batasPulang);
-                }
-            }
-
-            $status = $menitTerlambat > 0 ? 'terlambat' : 'hadir';
-        }
-
-        $absensi->menit_terlambat = $menitTerlambat;
-        $absensi->status = $status;
+        app(AttendanceRecorder::class)->applySchedule($user, $absensi);
         $absensi->locked = true;
         $absensi->save();
-    }
-
-    private function normalizeJamInput(?string $value): ?string
-    {
-        if ($value === null) {
-            return null;
-        }
-
-        $jamInput = trim((string) $value);
-        if ($jamInput === '') {
-            return null;
-        }
-
-        $jamNormalized = preg_replace(
-            '/^(\d{4}-\d{2}-\d{2})\s+\1\s+/',
-            '$1 ',
-            str_replace('.', ':', $jamInput)
-        );
-
-        try {
-            return Carbon::parse($jamNormalized)->format('H:i:s');
-        } catch (\Exception $e) {
-            if (preg_match('/\b(\d{2}:\d{2}(?::\d{2})?)\b/', $jamNormalized, $matches)) {
-                $format = strlen($matches[1]) === 5 ? 'H:i' : 'H:i:s';
-                return Carbon::createFromFormat($format, $matches[1])->format('H:i:s');
-            }
-        }
-
-        return null;
     }
 }

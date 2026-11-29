@@ -149,6 +149,9 @@
                                         {{ ucfirst($absen->status) }}
                                     </span>
                             @endswitch
+                            @if($absen->menit_pulang_awal > 0)
+                                <span class="badge badge-info">Pulang awal {{ $absen->menit_pulang_awal }} menit</span>
+                            @endif
                         </td>
 
                         {{-- AKSI --}}

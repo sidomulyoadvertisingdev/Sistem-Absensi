@@ -2,7 +2,7 @@
 
 namespace App\Models;
 
-use Carbon\Carbon;
+use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
@@ -46,22 +46,27 @@ class Lembur extends Model
         return $this->belongsTo(User::class, 'approved_by');
     }
 
-    /**
-     * Durasi lembur dalam jam. Null-safe: kembalikan 0 bila jam_mulai/jam_selesai
-     * belum lengkap (mis. lembur yang masih berjalan, belum ditekan "Selesai").
-     *
-     * PENTING: jangan pakai Carbon::parse($jam) langsung untuk kolom time yang
-     * bisa NULL — Carbon::parse(null) diam-diam mengembalikan waktu SEKARANG,
-     * bukan error, sehingga hasil diffInMinutes() bisa jadi angka ngawur/negatif.
-     */
     public function getDurasiJamAttribute(): float
     {
-        if (empty($this->jam_mulai) || empty($this->jam_selesai)) {
+        return self::durationMinutes($this->jam_mulai, $this->jam_selesai) / 60;
+    }
+
+    public static function durationMinutes(?string $jamMulai, ?string $jamSelesai): float
+    {
+        if (!$jamMulai || !$jamSelesai) {
             return 0.0;
         }
 
-        return Carbon::parse($this->jam_mulai)
-            ->diffInMinutes(Carbon::parse($this->jam_selesai)) / 60;
+        $tanggal = CarbonImmutable::today('UTC');
+        $mulai = $tanggal->setTimeFromTimeString($jamMulai);
+        $selesai = $tanggal->setTimeFromTimeString($jamSelesai);
+
+        // Kolom TIME menyimpan jam saja. Jam selesai yang lebih kecil jatuh pada hari berikutnya.
+        if ($selesai->lessThan($mulai)) {
+            $selesai = $selesai->addDay();
+        }
+
+        return $mulai->diffInMinutes($selesai);
     }
 
     /**

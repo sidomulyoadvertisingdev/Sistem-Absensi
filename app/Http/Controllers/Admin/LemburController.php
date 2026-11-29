@@ -6,7 +6,6 @@ use App\Http\Controllers\Controller;
 use Illuminate\Http\Request;
 use App\Models\Lembur;
 use App\Models\User;
-use Carbon\Carbon;
 
 class LemburController extends Controller
 {
@@ -45,17 +44,7 @@ class LemburController extends Controller
             'keterangan' => 'nullable|string',
         ]);
 
-        // ✅ VALIDASI WAKTU PAKAI CARBON
-        $mulai   = Carbon::createFromFormat('H:i', $request->jam_mulai);
-        $selesai = Carbon::createFromFormat('H:i', $request->jam_selesai);
-
-        // Jika jam selesai lebih kecil, berarti lewat tengah malam
-        if ($selesai->lessThanOrEqualTo($mulai)) {
-            $selesai->addDay();
-        }
-
-        // Minimal lembur 30 menit (opsional tapi recommended)
-        if ($mulai->diffInMinutes($selesai) < 30) {
+        if (Lembur::durationMinutes($request->jam_mulai, $request->jam_selesai) < 30) {
             return back()
                 ->withErrors(['jam_selesai' => 'Durasi lembur minimal 30 menit'])
                 ->withInput();

@@ -17,6 +17,8 @@ class Absensi extends Model
      */
     protected $appends = ['foto_url'];
 
+    protected $hidden = ['jadwal_snapshot'];
+
     /**
      * Kolom yang boleh diisi
      */
@@ -45,6 +47,9 @@ class Absensi extends Model
      */
     protected $casts = [
         'tanggal'   => 'date',
+        'jadwal_snapshot' => 'array',
+        'menit_pulang_awal' => 'integer',
+        'terlambat' => 'boolean',
         // kolom TIME, jangan dicast ke datetime agar tidak error parsing
         'jam_masuk' => 'string',
         'jam_pulang'=> 'string',
@@ -53,6 +58,13 @@ class Absensi extends Model
         'lat_pulang' => 'float',
         'lng_pulang' => 'float',
     ];
+
+    public static function findOrNewForDate(int $userId, string $tanggal): self
+    {
+        return self::where('user_id', $userId)
+            ->whereDate('tanggal', $tanggal)
+            ->firstOrNew([], ['user_id' => $userId, 'tanggal' => $tanggal]);
+    }
 
     /**
      * Relasi ke User
