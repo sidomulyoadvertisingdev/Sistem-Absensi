@@ -11,6 +11,7 @@ use App\Models\SalaryDeductionRule;
 use App\Services\EarlyLeaveSalaryService;
 use Carbon\Carbon;
 use Barryvdh\DomPDF\Facade\Pdf;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 
 class LaporanController extends Controller
@@ -18,6 +19,59 @@ class LaporanController extends Controller
     public function index(Request $request)
     {
         return view('admin.laporan.index', $this->buildLaporan($request));
+    }
+
+    public function absensi(Request $request)
+    {
+        $filter = $request->validate([
+            'bulan' => ['nullable', 'integer', 'between:1,12'],
+            'tahun' => ['nullable', 'integer', 'between:1900,9999'],
+            'penempatan' => ['nullable', 'string', 'max:255'],
+            'karyawan' => ['nullable', 'integer', 'min:1'],
+        ]);
+
+        $bulan = (int) ($filter['bulan'] ?? now()->month);
+        $tahun = (int) ($filter['tahun'] ?? now()->year);
+        $penempatanFilter = $filter['penempatan'] ?? null;
+        $periode = Carbon::create($tahun, $bulan, 1);
+        $penempatanList = User::where('role', User::ROLE_KARYAWAN)
+            ->whereNotNull('penempatan')
+            ->distinct()
+            ->orderBy('penempatan')
+            ->pluck('penempatan');
+
+        $karyawanList = User::where('role', User::ROLE_KARYAWAN)
+            ->when($penempatanFilter !== null, fn ($query) => $query->where('penempatan', $penempatanFilter))
+            ->orderBy('name')
+            ->get(['id', 'name', 'penempatan']);
+
+        $karyawan = $karyawanList->find((int) ($filter['karyawan'] ?? 0));
+        $absensis = $karyawan
+            ? $karyawan->absensis()
+                ->whereMonth('tanggal', $bulan)
+                ->whereYear('tanggal', $tahun)
+                ->orderBy('tanggal')
+                ->orderBy('id')
+                ->get([
+                    'id', 'tanggal', 'jadwal_snapshot', 'jam_masuk', 'jam_pulang',
+                    'istirahat_mulai', 'istirahat_selesai', 'status',
+                    'menit_terlambat', 'menit_pulang_awal', 'locked',
+                ])
+            : collect();
+        $recordsPerDate = $absensis->countBy(fn (Absensi $record) => $record->tanggal->toDateString());
+
+        return view('admin.laporan.absensi', [
+            'bulan' => $bulan,
+            'tahun' => $tahun,
+            'periode' => $periode,
+            'penempatanFilter' => $penempatanFilter,
+            'penempatanList' => $penempatanList,
+            'karyawanList' => $karyawanList,
+            'karyawan' => $karyawan,
+            'absensis' => $absensis,
+            ...$this->attendanceTotals($absensis),
+            'recordsPerDate' => $recordsPerDate,
+        ]);
     }
 
     public function exportPdf(Request $request)
@@ -80,19 +134,13 @@ class LaporanController extends Controller
                 ->whereYear('tanggal', $tahun)
                 ->get();
 
-            $hariHadir = $absensis->where('status', 'hadir')->count();
-            $hariTelat = $absensis->where('status', 'terlambat')->count();
-
-            $presensi = $hariHadir + $hariTelat;
+            ['hariHadir' => $presensi, 'hariTelat' => $hariTelat, 'menitTelat' => $menitTerlambat] =
+                $this->attendanceTotals($absensis);
             $hariKerjaMasuk = $presensi;
 
             $hariNormal     = min($presensi, $hariKerjaStandar);
             $hariTambahan   = max($presensi - $hariKerjaStandar, 0);
             $hariTidakMasuk = max($hariKerjaStandar - $hariNormal, 0);
-
-            $menitTerlambat = (int) $absensis
-                ->where('status', 'terlambat')
-                ->sum(fn($a) => (int) ($a->menit_terlambat ?? 0));
 
             /*
             ================= TUNJANGAN
@@ -241,6 +289,7 @@ class LaporanController extends Controller
             $laporan[] = [
 
                 'no' => $no++,
+                'user_id' => $user->id,
 
                 'toko' => $user->penempatan ?? '-',
                 'nama' => $user->name,
@@ -291,5 +340,16 @@ class LaporanController extends Controller
             'penempatanList'
         );
     }
-}
 
+    /** @return array{hariHadir: int, hariTelat: int, menitTelat: int} */
+    private function attendanceTotals(Collection $absensis): array
+    {
+        $terlambat = $absensis->where('status', 'terlambat');
+
+        return [
+            'hariHadir' => $terlambat->count() + $absensis->where('status', 'hadir')->count(),
+            'hariTelat' => $terlambat->count(),
+            'menitTelat' => (int) $terlambat->sum(fn (Absensi $record) => (int) $record->menit_terlambat),
+        ];
+    }
+}

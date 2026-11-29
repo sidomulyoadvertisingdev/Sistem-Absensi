@@ -1,0 +1,89 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Models\User;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Tests\TestCase;
+
+class LaporanAbsensiTest extends TestCase
+{
+    use RefreshDatabase;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+
+        $this->withoutVite();
+    }
+
+    public function test_finance_can_review_daily_logs_without_an_active_salary_and_match_the_report_period(): void
+    {
+        $finance = User::factory()->create(['role' => User::ROLE_KEUANGAN]);
+        $employee = User::factory()->create(['role' => User::ROLE_KARYAWAN, 'penempatan' => 'Toko Utara']);
+        $other = User::factory()->create(['role' => User::ROLE_KARYAWAN, 'penempatan' => 'Toko Selatan']);
+        $attendance = $employee->absensis()->create([
+            'tanggal' => '2026-11-03',
+            'status' => 'terlambat',
+            'jam_masuk' => '08:12:25',
+            'menit_terlambat' => 12,
+        ]);
+        $attendance->jadwal_snapshot = [
+            'jam_masuk' => '08:00:00',
+            'jam_pulang' => '17:00:00',
+            'toleransi_masuk' => 0,
+        ];
+        $attendance->save();
+
+        $duplicate = $employee->absensis()->create([
+            'tanggal' => '2026-11-03',
+            'status' => 'hadir',
+            'jam_masuk' => '08:00:10',
+            'jam_pulang' => '16:50:00',
+            'menit_terlambat' => 0,
+        ]);
+        $duplicate->menit_pulang_awal = 10;
+        $duplicate->save();
+
+        $employee->absensis()->create(['tanggal' => '2026-10-31', 'status' => 'hadir']);
+        $other->absensis()->create(['tanggal' => '2026-11-03', 'status' => 'hadir']);
+
+        $this->actingAs($finance)
+            ->get(route('admin.laporan.absensi', [
+                'bulan' => 11, 'tahun' => 2026, 'penempatan' => 'Toko Utara', 'karyawan' => $employee->id,
+            ]))
+            ->assertOk()
+            ->assertViewHas('absensis', fn ($rows) => $rows->modelKeys() === [$attendance->id, $duplicate->id])
+            ->assertViewHas('karyawanList', fn ($employees) => $employees->modelKeys() === [$employee->id])
+            ->assertViewHas('hariHadir', 2)
+            ->assertViewHas('hariTelat', 1)
+            ->assertViewHas('menitTelat', 12)
+            ->assertSeeText('08:12:25')
+            ->assertSeeText('Jam absen belum lengkap')
+            ->assertSeeText('Lebih dari satu catatan')
+            ->assertSeeText('Belum tersimpan');
+    }
+
+    public function test_payroll_report_links_each_employee_log_with_the_current_filters(): void
+    {
+        $finance = User::factory()->create(['role' => User::ROLE_KEUANGAN]);
+        $employee = User::factory()->create(['role' => User::ROLE_KARYAWAN, 'penempatan' => 'Toko Utara']);
+        $employee->salary()->create(['aktif' => true, 'gaji_pokok' => 2600000]);
+        $filters = ['bulan' => 11, 'tahun' => 2026, 'penempatan' => 'Toko Utara'];
+
+        $this->actingAs($finance)
+            ->get(route('admin.laporan', $filters))
+            ->assertOk()
+            ->assertSee(route('admin.laporan.absensi', $filters + ['karyawan' => $employee->id]));
+    }
+
+    public function test_log_requires_report_permission(): void
+    {
+        $hr = User::factory()->create(['role' => User::ROLE_HRD]);
+        $employee = User::factory()->create(['role' => User::ROLE_KARYAWAN]);
+
+        $this->actingAs($hr)
+            ->get(route('admin.laporan.absensi', ['karyawan' => $employee->id]))
+            ->assertForbidden();
+    }
+}

@@ -92,6 +92,17 @@ class="btn btn-danger">
 
 </form>
 
+<div class="d-flex justify-content-end mb-3">
+    <a class="btn btn-outline-primary"
+       href="{{ route('admin.laporan.absensi', [
+           'bulan' => $bulan,
+           'tahun' => $tahun,
+           'penempatan' => $penempatanFilter,
+       ]) }}">
+        <i class="fas fa-clipboard-list mr-1" aria-hidden="true"></i> Log Absensi Karyawan
+    </a>
+</div>
+
 {{-- ================= TABLE ================= --}}
 <div class="card">
 <div class="card-body table-responsive p-0">
@@ -144,7 +155,14 @@ class="btn btn-danger">
 <td>{{ $row['toko'] ?? '-' }}</td>
 
 <td class="text-left col-nama">
-{{ $row['nama'] ?? '-' }}
+    <a href="{{ route('admin.laporan.absensi', [
+        'bulan' => $bulan,
+        'tahun' => $tahun,
+        'penempatan' => $penempatanFilter,
+        'karyawan' => $row['user_id'],
+    ]) }}" aria-label="Lihat log absensi {{ $row['nama'] }}">
+        {{ $row['nama'] }}
+    </a>
 </td>
 
 <td>{{ $row['hari_hadir'] ?? 0 }}</td>
