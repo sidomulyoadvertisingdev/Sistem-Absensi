@@ -99,7 +99,7 @@ class="btn btn-danger">
            'tahun' => $tahun,
            'penempatan' => $penempatanFilter,
        ]) }}">
-        <i class="fas fa-clipboard-list mr-1" aria-hidden="true"></i> Log Absensi Karyawan
+        <i class="fas fa-clipboard-list mr-1" aria-hidden="true"></i> Cari Log Absensi
     </a>
 </div>
 
@@ -155,13 +155,14 @@ class="btn btn-danger">
 <td>{{ $row['toko'] ?? '-' }}</td>
 
 <td class="text-left col-nama">
-    <a href="{{ route('admin.laporan.absensi', [
+    <a href="{{ route('admin.laporan.absensi.karyawan', [
+        'karyawan' => $row['user_id'],
         'bulan' => $bulan,
         'tahun' => $tahun,
         'penempatan' => $penempatanFilter,
-        'karyawan' => $row['user_id'],
     ]) }}" aria-label="Lihat log absensi {{ $row['nama'] }}">
         {{ $row['nama'] }}
+        <span class="d-block small">Lihat log absensi <i class="fas fa-angle-right" aria-hidden="true"></i></span>
     </a>
 </td>
 

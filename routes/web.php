@@ -214,6 +214,9 @@ Route::prefix('lokasi-absensi')->name('lokasi-absensi.')->group(function () {
         /* ================= LAPORAN ================= */
         Route::get('/laporan', [LaporanController::class, 'index'])->name('laporan');
         Route::get('/laporan/absensi', [LaporanController::class, 'absensi'])->name('laporan.absensi');
+        Route::get('/laporan/absensi/{karyawan}', [LaporanController::class, 'absensi'])
+            ->whereNumber('karyawan')
+            ->name('laporan.absensi.karyawan');
         Route::get('/laporan/gaji/pdf', [LaporanController::class, 'exportPdf'])
             ->name('laporan.gaji.pdf');
 

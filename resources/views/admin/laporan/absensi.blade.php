@@ -15,50 +15,50 @@
         </a>
     </div>
 
-    <form method="GET" action="{{ route('admin.laporan.absensi') }}" class="form-row align-items-end mb-3">
-        <div class="form-group col-sm-6 col-lg-2">
-            <label for="bulan">Bulan</label>
-            <select id="bulan" name="bulan" class="form-control">
-                @for ($i = 1; $i <= 12; $i++)
-                    <option value="{{ $i }}" @selected($bulan === $i)>
-                        {{ $periode->copy()->month($i)->translatedFormat('F') }}
-                    </option>
-                @endfor
-            </select>
-        </div>
-        <div class="form-group col-sm-6 col-lg-2">
-            <label for="tahun">Tahun</label>
-            <input id="tahun" name="tahun" type="number" min="1900" max="9999" value="{{ $tahun }}" class="form-control" required>
-        </div>
-        <div class="form-group col-sm-6 col-lg-3">
-            <label for="penempatan">Penempatan</label>
-            <select id="penempatan" name="penempatan" class="form-control">
-                <option value="">Semua penempatan</option>
-                @foreach ($penempatanList as $tempat)
-                    <option value="{{ $tempat }}" @selected($penempatanFilter === $tempat)>{{ $tempat }}</option>
-                @endforeach
-            </select>
-        </div>
-        <div class="form-group col-sm-6 col-lg-3">
-            <label for="karyawan">Karyawan</label>
-            <select id="karyawan" name="karyawan" class="form-control">
-                <option value="">Pilih karyawan</option>
-                @foreach ($karyawanList as $person)
-                    <option value="{{ $person->id }}" @selected($karyawan?->id === $person->id)>
-                        {{ $person->name }}{{ $person->penempatan ? ' · '.$person->penempatan : '' }}
-                    </option>
-                @endforeach
-            </select>
-        </div>
-        <div class="form-group col-lg-2">
-            <button type="submit" class="btn btn-primary btn-block">Tampilkan</button>
-        </div>
-        @if ($errors->any())
-            <p class="text-danger col-12 mb-0" role="alert">{{ $errors->first() }}</p>
-        @endif
-    </form>
-
     @if (!$karyawan)
+        <form method="GET" action="{{ route('admin.laporan.absensi') }}" class="form-row align-items-end mb-3">
+            <div class="form-group col-sm-6 col-lg-2">
+                <label for="bulan">Bulan</label>
+                <select id="bulan" name="bulan" class="form-control">
+                    @for ($i = 1; $i <= 12; $i++)
+                        <option value="{{ $i }}" @selected($bulan === $i)>
+                            {{ $periode->copy()->month($i)->translatedFormat('F') }}
+                        </option>
+                    @endfor
+                </select>
+            </div>
+            <div class="form-group col-sm-6 col-lg-2">
+                <label for="tahun">Tahun</label>
+                <input id="tahun" name="tahun" type="number" min="1900" max="9999" value="{{ $tahun }}" class="form-control" required>
+            </div>
+            <div class="form-group col-sm-6 col-lg-3">
+                <label for="penempatan">Penempatan</label>
+                <select id="penempatan" name="penempatan" class="form-control">
+                    <option value="">Semua penempatan</option>
+                    @foreach ($penempatanList as $tempat)
+                        <option value="{{ $tempat }}" @selected($penempatanFilter === $tempat)>{{ $tempat }}</option>
+                    @endforeach
+                </select>
+            </div>
+            <div class="form-group col-sm-6 col-lg-3">
+                <label for="karyawan">Karyawan</label>
+                <select id="karyawan" name="karyawan" class="form-control">
+                    <option value="">Pilih karyawan</option>
+                    @foreach ($karyawanList as $person)
+                        <option value="{{ $person->id }}">
+                            {{ $person->name }}{{ $person->penempatan ? ' · '.$person->penempatan : '' }}
+                        </option>
+                    @endforeach
+                </select>
+            </div>
+            <div class="form-group col-lg-2">
+                <button type="submit" class="btn btn-primary btn-block">Tampilkan</button>
+            </div>
+            @if ($errors->any())
+                <p class="text-danger col-12 mb-0" role="alert">{{ $errors->first() }}</p>
+            @endif
+        </form>
+
         <div class="alert alert-light border">
             {{ $karyawanList->isEmpty() ? 'Tidak ada karyawan di penempatan ini.' : 'Pilih karyawan untuk melihat log pada periode ini.' }}
         </div>

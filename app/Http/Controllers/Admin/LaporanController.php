@@ -21,7 +21,7 @@ class LaporanController extends Controller
         return view('admin.laporan.index', $this->buildLaporan($request));
     }
 
-    public function absensi(Request $request)
+    public function absensi(Request $request, ?User $karyawan = null)
     {
         $filter = $request->validate([
             'bulan' => ['nullable', 'integer', 'between:1,12'],
@@ -33,19 +33,33 @@ class LaporanController extends Controller
         $bulan = (int) ($filter['bulan'] ?? now()->month);
         $tahun = (int) ($filter['tahun'] ?? now()->year);
         $penempatanFilter = $filter['penempatan'] ?? null;
+        if (!$karyawan && isset($filter['karyawan'])) {
+            return redirect()->route('admin.laporan.absensi.karyawan', [
+                'karyawan' => $filter['karyawan'],
+                'bulan' => $bulan,
+                'tahun' => $tahun,
+                'penempatan' => $penempatanFilter,
+            ]);
+        }
+
+        abort_if($karyawan && !$karyawan->isKaryawan(), 404);
+
         $periode = Carbon::create($tahun, $bulan, 1);
-        $penempatanList = User::where('role', User::ROLE_KARYAWAN)
-            ->whereNotNull('penempatan')
-            ->distinct()
-            ->orderBy('penempatan')
-            ->pluck('penempatan');
+        $penempatanList = collect();
+        $karyawanList = collect();
 
-        $karyawanList = User::where('role', User::ROLE_KARYAWAN)
-            ->when($penempatanFilter !== null, fn ($query) => $query->where('penempatan', $penempatanFilter))
-            ->orderBy('name')
-            ->get(['id', 'name', 'penempatan']);
+        if (!$karyawan) {
+            $penempatanList = User::where('role', User::ROLE_KARYAWAN)
+                ->whereNotNull('penempatan')
+                ->distinct()
+                ->orderBy('penempatan')
+                ->pluck('penempatan');
 
-        $karyawan = $karyawanList->find((int) ($filter['karyawan'] ?? 0));
+            $karyawanList = User::where('role', User::ROLE_KARYAWAN)
+                ->when($penempatanFilter !== null, fn ($query) => $query->where('penempatan', $penempatanFilter))
+                ->orderBy('name')
+                ->get(['id', 'name', 'penempatan']);
+        }
         $absensis = $karyawan
             ? $karyawan->absensis()
                 ->whereMonth('tanggal', $bulan)

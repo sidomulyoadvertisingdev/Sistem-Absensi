@@ -49,12 +49,13 @@ class LaporanAbsensiTest extends TestCase
         $other->absensis()->create(['tanggal' => '2026-11-03', 'status' => 'hadir']);
 
         $this->actingAs($finance)
-            ->get(route('admin.laporan.absensi', [
-                'bulan' => 11, 'tahun' => 2026, 'penempatan' => 'Toko Utara', 'karyawan' => $employee->id,
+            ->get(route('admin.laporan.absensi.karyawan', [
+                'karyawan' => $employee->id, 'bulan' => 11, 'tahun' => 2026, 'penempatan' => 'Toko Selatan',
             ]))
             ->assertOk()
             ->assertViewHas('absensis', fn ($rows) => $rows->modelKeys() === [$attendance->id, $duplicate->id])
-            ->assertViewHas('karyawanList', fn ($employees) => $employees->modelKeys() === [$employee->id])
+            ->assertViewHas('karyawan', fn (User $selected) => $selected->is($employee))
+            ->assertDontSee('name="karyawan"', false)
             ->assertViewHas('hariHadir', 2)
             ->assertViewHas('hariTelat', 1)
             ->assertViewHas('menitTelat', 12)
@@ -71,10 +72,21 @@ class LaporanAbsensiTest extends TestCase
         $employee->salary()->create(['aktif' => true, 'gaji_pokok' => 2600000]);
         $filters = ['bulan' => 11, 'tahun' => 2026, 'penempatan' => 'Toko Utara'];
 
+        $link = route('admin.laporan.absensi.karyawan', ['karyawan' => $employee->id] + $filters);
         $this->actingAs($finance)
             ->get(route('admin.laporan', $filters))
             ->assertOk()
-            ->assertSee(route('admin.laporan.absensi', $filters + ['karyawan' => $employee->id]));
+            ->assertSee($link);
+
+        $this->get($link)
+            ->assertOk()
+            ->assertViewHas('karyawan', fn (User $selected) => $selected->is($employee))
+            ->assertViewHas('bulan', 11)
+            ->assertViewHas('tahun', 2026)
+            ->assertDontSee('name="karyawan"', false);
+
+        $this->get(route('admin.laporan.absensi', $filters + ['karyawan' => $employee->id]))
+            ->assertRedirect($link);
     }
 
     public function test_log_requires_report_permission(): void
@@ -83,7 +95,7 @@ class LaporanAbsensiTest extends TestCase
         $employee = User::factory()->create(['role' => User::ROLE_KARYAWAN]);
 
         $this->actingAs($hr)
-            ->get(route('admin.laporan.absensi', ['karyawan' => $employee->id]))
+            ->get(route('admin.laporan.absensi.karyawan', ['karyawan' => $employee->id]))
             ->assertForbidden();
     }
 }
