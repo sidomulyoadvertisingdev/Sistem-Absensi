@@ -10,6 +10,8 @@ use App\Models\ChGroup;
 use App\Models\ChMessage;
 use App\Models\PushToken;
 use App\Models\User;
+use App\Support\Realtime;
+use Chatify\Facades\ChatifyMessenger as Chatify;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
@@ -272,6 +274,65 @@ class ChatifyController extends Controller
             $user->id,
             $roomId
         ));
+
+        // Jembatan ke Chatify web (channel private-chatify.* / event "messaging")
+        $attachmentObj = null;
+        if ($attachment) {
+            $ext = pathinfo($attachment, PATHINFO_EXTENSION);
+            $attachmentObj = (object) [
+                'file' => basename($attachment),
+                'title' => basename($attachment),
+                'type' => in_array(strtolower($ext), Chatify::getAllowedImages()) ? 'image' : 'file',
+            ];
+        }
+
+        $webPayload = [
+            'id' => $payload['id'],
+            'from_id' => $payload['from_id'],
+            'to_id' => $payload['to_id'],
+            'message' => $text,
+            'attachment' => $attachmentObj,
+            'timeAgo' => $message->created_at->diffForHumans(),
+            'created_at' => $message->created_at->toIso8601String(),
+            'isSender' => false,
+            'seen' => $payload['seen'],
+            'room_type' => $type === 'group' ? 'group' : 'direct',
+            'from_name' => $user->name,
+        ];
+
+        if ($type === 'group') {
+            Chatify::push("private-chatify.group.$roomId", 'messaging', [
+                'from_id' => $user->id,
+                'to_id' => $roomId,
+                'to_type' => 'group',
+                'message' => Chatify::messageCard($webPayload, true),
+            ]);
+
+            Realtime::publishToUsers(
+                Realtime::membersOfGroup($roomId, $user->id),
+                'messaging',
+                [
+                    'from_id' => $user->id,
+                    'to_id' => $roomId,
+                    'to_type' => 'group',
+                    'message' => Chatify::messageCard($webPayload, true),
+                ]
+            );
+        } else {
+            Chatify::push("private-chatify.$roomId", 'messaging', [
+                'from_id' => $user->id,
+                'to_id' => $roomId,
+                'to_type' => 'user',
+                'message' => Chatify::messageCard($webPayload, true),
+            ]);
+
+            Realtime::publishToUsers([$roomId], 'messaging', [
+                'from_id' => $user->id,
+                'to_id' => $roomId,
+                'to_type' => 'user',
+                'message' => Chatify::messageCard($webPayload, true),
+            ]);
+        }
 
         return response()->json(['data' => $payload]);
     }

@@ -84,6 +84,19 @@ Route::middleware(['web', 'auth'])
 
 /*
 |--------------------------------------------------------------------------
+| CHATIFY SSE (realtime fallback)
+| Diletakkan di luar prefix chatify agar tidak tertimpa route chatify/{id}.
+|--------------------------------------------------------------------------
+*/
+Route::middleware(['web', 'auth'])
+    ->prefix('realtime')
+    ->group(function () {
+        Route::get('/chat-sse', [ChatifyMessagesController::class, 'stream'])
+            ->name('chatify.sse');
+    });
+
+/*
+|--------------------------------------------------------------------------
 | APP UPDATE POPUP
 |--------------------------------------------------------------------------
 */

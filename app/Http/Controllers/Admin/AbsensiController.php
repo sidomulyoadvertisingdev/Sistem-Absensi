@@ -63,10 +63,20 @@ class AbsensiController extends Controller
 
         $user = User::findOrFail($request->user_id);
 
+        // Shift lintas-tengah-malam (mis. masuk 14:00 pulang 00:00): pulang /
+        // istirahat di dini hari tetap menempel ke tanggal awal shift, bukan
+        // membuat record baru tanggal yang dipilih admin (pola aplikasi mobile).
+        $tanggal = app(\App\Services\AttendanceRecorder::class)
+            ->resolveAbsensiDate(
+                $user,
+                Carbon::createFromFormat('Y-m-d H:i', $request->tanggal . ' ' . $request->jam),
+                $request->aksi
+            );
+
         $absensi = Absensi::firstOrCreate(
             [
                 'user_id' => $request->user_id,
-                'tanggal' => $request->tanggal,
+                'tanggal' => $tanggal,
             ],
             [
                 'status' => 'hadir',
@@ -78,7 +88,7 @@ class AbsensiController extends Controller
             $absensi->foto = $request->file('foto')->store('absensi', 'public');
         }
 
-        $jadwal = $user->resolveWorkSchedule($request->tanggal);
+        $jadwal = $user->resolveWorkSchedule($tanggal);
 
         /*
         =====================================
@@ -126,13 +136,18 @@ class AbsensiController extends Controller
         if ($jadwal) {
             $menitTerlambat = 0;
 
+            // Shift lintas-tengah-malam (mis. masuk 14:00 pulang 00:00).
+            $isOvernightShift = !empty($jadwal->jam_masuk)
+                && !empty($jadwal->jam_pulang)
+                && $jadwal->jam_pulang <= $jadwal->jam_masuk;
+
             if ($absensi->jam_masuk && $jadwal->jam_masuk) {
                 $jamMasuk = Carbon::parse(
-                    $request->tanggal.' '.$absensi->jam_masuk
+                    $tanggal.' '.$absensi->jam_masuk
                 );
 
                 $batas = Carbon::parse(
-                    $request->tanggal.' '.$jadwal->jam_masuk
+                    $tanggal.' '.$jadwal->jam_masuk
                 );
 
                 if (!empty($jadwal->toleransi_masuk)) {
@@ -145,13 +160,16 @@ class AbsensiController extends Controller
             }
 
             if ($absensi->jam_pulang && $jadwal->jam_pulang) {
+                $pulangHariBerikut = $isOvernightShift
+                    && $absensi->jam_pulang <= $jadwal->jam_masuk;
+
                 $jamPulang = Carbon::parse(
-                    $request->tanggal.' '.$absensi->jam_pulang
-                );
+                    $tanggal.' '.$absensi->jam_pulang
+                )->addDays($pulangHariBerikut ? 1 : 0);
 
                 $batas = Carbon::parse(
-                    $request->tanggal.' '.$jadwal->jam_pulang
-                );
+                    $tanggal.' '.$jadwal->jam_pulang
+                )->addDays($isOvernightShift ? 1 : 0);
 
                 if ($jamPulang->lt($batas)) {
                     $menitTerlambat += $jamPulang->diffInMinutes($batas);
@@ -226,6 +244,10 @@ class AbsensiController extends Controller
                 $menitTerlambat = 0;
 
                 if ($jadwal) {
+                    // Shift lintas-tengah-malam (mis. masuk 14:00 pulang 00:00).
+                    $isOvernightShift = !empty($jadwal->jam_masuk)
+                        && !empty($jadwal->jam_pulang)
+                        && $jadwal->jam_pulang <= $jadwal->jam_masuk;
 
                     if ($jamMasuk && $jadwal->jam_masuk) {
                         $masuk = Carbon::parse("$tanggal $jamMasuk");
@@ -239,8 +261,14 @@ class AbsensiController extends Controller
                     }
 
                     if ($jamPulang && $jadwal->jam_pulang) {
-                        $pulang = Carbon::parse("$tanggal $jamPulang");
-                        $batas = Carbon::parse("$tanggal {$jadwal->jam_pulang}");
+                        $pulangHariBerikut = $isOvernightShift
+                            && $jamPulang <= $jadwal->jam_masuk;
+
+                        $pulang = Carbon::parse("$tanggal $jamPulang")
+                            ->addDays($pulangHariBerikut ? 1 : 0);
+
+                        $batas = Carbon::parse("$tanggal {$jadwal->jam_pulang}")
+                            ->addDays($isOvernightShift ? 1 : 0);
 
                         if ($pulang->lt($batas)) {
                             $menitTerlambat += $pulang->diffInMinutes($batas);

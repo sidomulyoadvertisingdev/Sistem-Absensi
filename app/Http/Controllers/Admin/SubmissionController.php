@@ -154,6 +154,10 @@ class SubmissionController extends Controller
             $jadwalJamMasuk = $this->normalizeJamInput($jadwal->jam_masuk ?? null);
             $jadwalJamPulang = $this->normalizeJamInput($jadwal->jam_pulang ?? null);
 
+            // Shift lintas-tengah-malam (mis. masuk 14:00 pulang 00:00).
+            $isOvernightShift = $jadwalJamMasuk && $jadwalJamPulang
+                && $jadwalJamPulang <= $jadwalJamMasuk;
+
             if ($absensiJamMasuk && $jadwalJamMasuk) {
                 $jamMasuk = Carbon::createFromFormat('Y-m-d H:i:s', $tanggal . ' ' . $absensiJamMasuk);
                 $batasMasuk = Carbon::createFromFormat('Y-m-d H:i:s', $tanggal . ' ' . $jadwalJamMasuk);
@@ -168,8 +172,14 @@ class SubmissionController extends Controller
             }
 
             if ($absensiJamPulang && $jadwalJamPulang) {
-                $jamPulang = Carbon::createFromFormat('Y-m-d H:i:s', $tanggal . ' ' . $absensiJamPulang);
-                $batasPulang = Carbon::createFromFormat('Y-m-d H:i:s', $tanggal . ' ' . $jadwalJamPulang);
+                $pulangHariBerikut = $isOvernightShift
+                    && $absensiJamPulang <= $jadwalJamMasuk;
+
+                $jamPulang = Carbon::createFromFormat('Y-m-d H:i:s', $tanggal . ' ' . $absensiJamPulang)
+                    ->addDays($pulangHariBerikut ? 1 : 0);
+
+                $batasPulang = Carbon::createFromFormat('Y-m-d H:i:s', $tanggal . ' ' . $jadwalJamPulang)
+                    ->addDays($isOvernightShift ? 1 : 0);
 
                 if ($jamPulang->lt($batasPulang)) {
                     $menitTerlambat += $jamPulang->diffInMinutes($batasPulang);

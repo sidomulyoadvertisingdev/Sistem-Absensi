@@ -46,6 +46,53 @@ class AttendanceRecorder
     }
 
     /**
+     * Tentukan tanggal absen yang "aktif" untuk sebuah aksi pada suatu waktu.
+     *
+     * Kasus khusus shift lintas-tengah-malam (mis. masuk 14:00 pulang 00:00 —
+     * ditandai jam_pulang <= jam_masuk). Setelah tengah malam, aksi pulang /
+     * istirahat di dini hari masih tercatat ke tanggal shift dimulai (kemarin),
+     * bukan membuat record baru tanggal hari itu. Jendela berlaku sampai
+     * jam_pulang efektif (hari berikutnya) + 3 jam, dan hanya bila shift
+     * kemarin benar-benar berjalan (sudah jam_masuk & belum jam_pulang).
+     *
+     * @return string tanggal Y-m-d tempat record absen disimpan.
+     */
+    public function resolveAbsensiDate(User $user, Carbon $now, string $aksi): string
+    {
+        $today = $now->copy()->toDateString();
+
+        if (in_array($aksi, ['pulang', 'istirahat_mulai', 'istirahat_selesai'], true)) {
+            $kemarin = $now->copy()->subDay()->toDateString();
+            $jadwalKemarin = $user->resolveWorkSchedule($kemarin);
+
+            if ($jadwalKemarin
+                && $jadwalKemarin->jam_masuk
+                && $jadwalKemarin->jam_pulang
+                && $jadwalKemarin->jam_pulang <= $jadwalKemarin->jam_masuk
+            ) {
+                // Jam pulang efektif = hari berikutnya (pola Admin\LemburController).
+                $batasAkhir = Carbon::parse("{$kemarin} {$jadwalKemarin->jam_pulang}")
+                    ->addDay()
+                    ->addHours(3);
+
+                $absensiKemarin = Absensi::where('user_id', $user->id)
+                    ->whereDate('tanggal', $kemarin)
+                    ->first();
+
+                if ($absensiKemarin
+                    && $absensiKemarin->jam_masuk
+                    && empty($absensiKemarin->jam_pulang)
+                    && $now->lessThan($batasAkhir)
+                ) {
+                    return $kemarin;
+                }
+            }
+        }
+
+        return $today;
+    }
+
+    /**
      * Mencatat satu aksi absensi untuk user pada tanggal tertentu.
      *
      * @param  User            $user        Karyawan yang diabsen.
@@ -153,6 +200,12 @@ class AttendanceRecorder
             $jadwalJamMasuk = $this->normalizeJamInput($jadwal->jam_masuk ?? null);
             $jadwalJamPulang = $this->normalizeJamInput($jadwal->jam_pulang ?? null);
 
+            // Shift lintas-tengah-malam: jam pulang (mis. 00:00) berada sebelum
+            // jam masuk (mis. 14:00) sehingga jam pulang efektif = hari berikutnya
+            // (pola sama dengan validasi lembur di Admin\LemburController).
+            $isOvernightShift = $jadwalJamMasuk && $jadwalJamPulang
+                && $jadwalJamPulang <= $jadwalJamMasuk;
+
             if ($absensiJamMasuk && $jadwalJamMasuk) {
                 $jamMasuk = Carbon::createFromFormat('Y-m-d H:i:s', $tanggal . ' ' . $absensiJamMasuk);
                 $batasMasuk = Carbon::createFromFormat('Y-m-d H:i:s', $tanggal . ' ' . $jadwalJamMasuk);
@@ -167,8 +220,16 @@ class AttendanceRecorder
             }
 
             if ($absensiJamPulang && $jadwalJamPulang) {
-                $jamPulang = Carbon::createFromFormat('Y-m-d H:i:s', $tanggal . ' ' . $absensiJamPulang);
-                $batasPulang = Carbon::createFromFormat('Y-m-d H:i:s', $tanggal . ' ' . $jadwalJamPulang);
+                // Jika pulang pukul <= jam masuk pada shift lintas tengah malam
+                // (mis. pulang 00:30, masuk 14:00), jam tercatat setelah tengah
+                // malam -> tanggal pulang digeser +1 hari.
+                $pulangHariBerikut = $isOvernightShift && $absensiJamPulang <= $jadwalJamMasuk;
+
+                $jamPulang = Carbon::createFromFormat('Y-m-d H:i:s', $tanggal . ' ' . $absensiJamPulang)
+                    ->addDays($pulangHariBerikut ? 1 : 0);
+
+                $batasPulang = Carbon::createFromFormat('Y-m-d H:i:s', $tanggal . ' ' . $jadwalJamPulang)
+                    ->addDays($isOvernightShift ? 1 : 0);
 
                 if ($jamPulang->lt($batasPulang)) {
                     $menitTerlambat += (int) round($jamPulang->diffInMinutes($batasPulang));

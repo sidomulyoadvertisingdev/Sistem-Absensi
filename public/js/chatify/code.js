@@ -70,6 +70,7 @@ if (chatify.pusher.options.host) {
 
 const pusher = new Pusher(chatify.pusher.key, pusherOptions);
 const groupChannels = {};
+window.chatifyConnected = pusher.connection.state === "connected";
 
 function subscribeToGroupChannel(groupId) {
   if (!groupId || groupChannels[groupId]) {
@@ -78,24 +79,10 @@ function subscribeToGroupChannel(groupId) {
   const channel = pusher.subscribe(`${channelName}.group.${groupId}`);
   groupChannels[groupId] = channel;
   channel.bind("messaging", function (data) {
-    if (data.from_id == auth_id) {
-      updateContactItem(data.to_id, "group");
+    if (window.chatifySSEAlive) {
       return;
     }
-    if (getMessengerType() === "group" && data.to_id == getMessengerId()) {
-      $(".messages").find(".message-hint").remove();
-      messagesContainer.find(".messages").append(data.message);
-      scrollToBottom(messagesContainer);
-      makeSeen(true);
-      $(".messenger-list-item[data-contact=" + contactKey() + "]")
-        .find("tr>td>b")
-        .remove();
-    }
-    updateContactItem(data.to_id, "group");
-    playNotificationSound(
-      "new_message",
-      !(getMessengerType() === "group" && data.to_id == getMessengerId())
-    );
+    handleRealtimeMessage(data);
   });
 }
 
@@ -709,6 +696,34 @@ initClientChannel();
 
 // Listen to messages, and append if data received
 channel.bind("messaging", function (data) {
+  if (window.chatifySSEAlive) {
+    return;
+  }
+  handleRealtimeMessage(data);
+});
+
+// --- Shared realtime handlers (Pusher + SSE fallback) ---
+
+var realtimeMsgCache = new Set();
+
+function isDuplicateRealtimeMessage(data) {
+  var key = [
+    data.from_id,
+    data.to_id,
+    data.to_type || "user",
+    typeof data.message === "string" ? data.message : "",
+  ].join("|");
+  if (realtimeMsgCache.has(key)) {
+    return true;
+  }
+  if (realtimeMsgCache.size > 500) {
+    realtimeMsgCache.clear();
+  }
+  realtimeMsgCache.add(key);
+  return false;
+}
+
+function handleUserDirectMessage(data) {
   if (data.from_id == getMessengerId() && data.to_id == auth_id) {
     $(".messages").find(".message-hint").remove();
     messagesContainer.find(".messages").append(data.message);
@@ -720,11 +735,52 @@ channel.bind("messaging", function (data) {
       .remove();
   }
 
+  // update contact item (preview & unread) from the server broadcast so the
+  // contact list stays fresh even while browsing the list (not inside a chat)
+  if (data.from_id != auth_id && data.to_id == auth_id) {
+    updateContactItem(data.from_id, "user");
+  }
+
   playNotificationSound(
     "new_message",
     !(data.from_id == getMessengerId() && data.to_id == auth_id)
   );
-});
+}
+
+function handleGroupMessage(data) {
+  if (data.from_id == auth_id) {
+    updateContactItem(data.to_id, "group");
+    return;
+  }
+  if (getMessengerType() === "group" && data.to_id == getMessengerId()) {
+    $(".messages").find(".message-hint").remove();
+    messagesContainer.find(".messages").append(data.message);
+    scrollToBottom(messagesContainer);
+    makeSeen(true);
+    $(".messenger-list-item[data-contact=" + contactKey() + "]")
+      .find("tr>td>b")
+      .remove();
+  }
+  updateContactItem(data.to_id, "group");
+  playNotificationSound(
+    "new_message",
+    !(getMessengerType() === "group" && data.to_id == getMessengerId())
+  );
+}
+
+function handleRealtimeMessage(data) {
+  if (!data || typeof data !== "object") {
+    return;
+  }
+  if (isDuplicateRealtimeMessage(data)) {
+    return;
+  }
+  if ((data.to_type || "user") === "group") {
+    handleGroupMessage(data);
+  } else {
+    handleUserDirectMessage(data);
+  }
+}
 
 // listen to typing indicator
 clientListenChannel.bind("client-typing", function (data) {
@@ -943,6 +999,85 @@ function checkInternet(state, selector) {
       break;
   }
 }
+
+/**
+ *-------------------------------------------------------------
+ * Silent fallback refresh (realtime resilience)
+ * Keeps the contact list & unread count fresh even when the
+ * websocket is briefly unavailable / an event is missed, so
+ * the user never needs to hard-refresh to see new messages.
+ *-------------------------------------------------------------
+ */
+let contactsRefreshing = false;
+function silentRefreshContacts() {
+  if (
+    document.hidden ||
+    contactsRefreshing ||
+    contactsPage !== 1 ||
+    $(".messenger-search").is(":focus")
+  ) {
+    return;
+  }
+  contactsRefreshing = true;
+  $.ajax({
+    url: url + "/getContacts",
+    method: "GET",
+    data: { _token: csrfToken, page: 1 },
+    dataType: "JSON",
+    success: (data) => {
+      if (data.contacts) {
+        $(".listOfContacts").html(data.contacts);
+        $(".listOfContacts").find(".loading-contacts").remove();
+        subscribeToGroupsFromList();
+        cssMediaQueries();
+      }
+    },
+    error: () => {},
+    complete: () => {
+      contactsRefreshing = false;
+    },
+  });
+}
+setInterval(() => {
+  const interval = window.chatifyConnected ? 20000 : 8000;
+  if (!document.hidden && performance.now() - (window.__lastSilentRefresh || 0) >= interval) {
+    window.__lastSilentRefresh = performance.now();
+    silentRefreshContacts();
+  }
+}, 4000);
+
+/**
+ *-------------------------------------------------------------
+ * SSE realtime fallback
+ * Delivers "messaging" events directly via EventSource when the
+ * websocket path is unreliable (behind some proxies/Cloudflare).
+ *-------------------------------------------------------------
+ */
+window.chatifySSE = null;
+window.chatifySSEAlive = false;
+function connectChatifySSE() {
+  if (window.chatifySSE) {
+    try {
+      window.chatifySSE.close();
+    } catch (e) {}
+  }
+  window.chatifySSEAlive = false;
+  const source = new EventSource((chatify.sseEndpoint || url + "/sse").replace(/\/+$/, ""));
+  window.chatifySSE = source;
+  source.addEventListener("messaging", function (evt) {
+    window.chatifySSEAlive = true;
+    try {
+      handleRealtimeMessage(JSON.parse(evt.data));
+    } catch (e) {}
+  });
+  source.addEventListener("open", function () {
+    window.chatifySSEAlive = true;
+  });
+  source.addEventListener("error", function () {
+    window.chatifySSEAlive = false;
+  });
+}
+connectChatifySSE();
 
 /**
  *-------------------------------------------------------------
@@ -1376,6 +1511,7 @@ $(document).ready(function () {
 
   // check if pusher has access to the channel [Internet status]
   pusher.connection.bind("state_change", function (states) {
+    window.chatifyConnected = states.current === "connected";
     let selector = $(".internet-connection");
     checkInternet(states.current, selector);
     // listening for pusher:subscription_succeeded

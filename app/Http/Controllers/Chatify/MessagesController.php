@@ -2,15 +2,18 @@
 
 namespace App\Http\Controllers\Chatify;
 
+use App\Events\Chatify\ChatMessageSent;
 use App\Http\Controllers\Controller;
 use App\Models\ChGroup;
 use App\Models\ChMessage as Message;
 use App\Models\User;
+use App\Support\Realtime;
 use Chatify\Facades\ChatifyMessenger as Chatify;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Redis;
 use Illuminate\Support\Facades\Response;
 use Illuminate\Support\Str;
 
@@ -156,13 +159,58 @@ class MessagesController extends Controller
                     'to_type' => 'group',
                     'message' => Chatify::messageCard($messageData, true),
                 ]);
+
+                Realtime::publishToUsers(
+                    Realtime::membersOfGroup($id, Auth::id()),
+                    'messaging',
+                    [
+                        'from_id' => Auth::id(),
+                        'to_id' => $id,
+                        'to_type' => 'group',
+                        'message' => Chatify::messageCard($messageData, true),
+                    ]
+                );
             } elseif (Auth::id() !== $id) {
-                Chatify::push("private-chatify." . $id, 'messaging', [
+                $webMessage = [
                     'from_id' => Auth::id(),
                     'to_id' => $id,
+                    'to_type' => 'user',
                     'message' => Chatify::messageCard($messageData, true),
-                ]);
+                ];
+
+                Chatify::push("private-chatify." . $id, 'messaging', $webMessage);
+
+                Realtime::publishToUsers([$id], 'messaging', $webMessage);
             }
+
+            // Jembatan ke aplikasi mobile (channel chatify.user.* / chatify.group.*)
+            $bridgeAttachment = null;
+            if ($attachment) {
+                $stored = json_decode((string) $message->attachment);
+                $bridgeAttachment = $stored && isset($stored->new_name)
+                    ? Chatify::getAttachmentUrl($stored->new_name)
+                    : null;
+            }
+
+            event(new ChatMessageSent(
+                [
+                    'id' => $message->id,
+                    'from_id' => (int) Auth::id(),
+                    'from_name' => Auth::user()->name,
+                    'to_id' => (int) $id,
+                    'to_type' => $type === 'group' ? 'group' : 'user',
+                    'body' => trim((string) $request['message']),
+                    'attachment' => $bridgeAttachment,
+                    'seen' => (bool) $message->seen,
+                    'created_at' => $message->created_at->toISOString(),
+                    'room_type' => $type === 'group' ? 'group' : 'direct',
+                    'room_id' => (int) $id,
+                ],
+                $type === 'group' ? 'group' : 'direct',
+                (int) $id,
+                (int) Auth::id(),
+                (int) $id
+            ));
         }
 
         return Response::json([
@@ -171,6 +219,69 @@ class MessagesController extends Controller
             'message' => Chatify::messageCard(@$messageData),
             'tempID' => $request['temporaryMsgId'],
         ]);
+    }
+
+    public function stream(Request $request)
+    {
+        $user = Auth::user();
+
+        if (! $user) {
+            return response('Unauthorized', 401);
+        }
+
+        // Lepaskan kunci session agar tidak memblokir request lain user yang sama.
+        if (session_status() === PHP_SESSION_ACTIVE) {
+            session_write_close();
+        }
+
+        set_time_limit(0);
+        @ini_set('zlib.output_compression', '0');
+
+        $key = Realtime::keyForUser((int) $user->id);
+
+        // Kosongkan antrean lama: SSE hanya meneruskan event live.
+        Redis::connection()->del($key);
+
+        return response()->stream(
+            function () use ($key) {
+                $redis = \Illuminate\Support\Facades\Redis::connection()->client();
+                $redis->setOption(\Redis::OPT_TCP_KEEPALIVE, 1);
+
+                while (true) {
+                    if (connection_aborted()) {
+                        break;
+                    }
+
+                    $item = $redis->blpop($key, 3);
+
+                    if (! empty($item) && isset($item[1])) {
+                        $payload = json_decode((string) $item[1], true) ?: [];
+
+                        $event = $payload['event'] ?? 'message';
+                        $data = $payload['data'] ?? null;
+
+                        echo "event: ".$event."\n";
+                        echo 'data: '.json_encode($data, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES)."\n\n";
+                    } else {
+                        echo ": keep-alive\n\n";
+                    }
+
+                    if (ob_get_level() > 0) {
+                        ob_flush();
+                    }
+                    flush();
+                }
+            },
+            200,
+            [
+                'Content-Type' => 'text/event-stream',
+                'Cache-Control' => 'no-cache, no-store, must-revalidate',
+                'Pragma' => 'no-cache',
+                'X-Accel-Buffering' => 'no',
+                'Connection' => 'keep-alive',
+                'X-Content-Type-Options' => 'nosniff',
+            ]
+        );
     }
 
     public function fetch(Request $request): JsonResponse

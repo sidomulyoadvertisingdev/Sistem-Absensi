@@ -61,7 +61,7 @@ class UserController extends Controller
             'address'    => $validated['address'],
             'jabatan'    => $validated['jabatan'],
             'penempatan' => $validated['penempatan'],
-            'erp_outlet_id'        => $validated['erp_outlet_id'] ?? null,
+            'erp_outlet_id'        => filled($validated['erp_outlet_id'] ?? null) ? $validated['erp_outlet_id'] : null,
             'can_close_production' => $request->boolean('can_close_production'),
             'role'       => User::ROLE_KARYAWAN,
             'password'   => Hash::make($validated['password']),
@@ -96,7 +96,7 @@ class UserController extends Controller
         ]);
 
         $data = collect($validated)->except('password')->toArray();
-        $data['erp_outlet_id'] = $validated['erp_outlet_id'] ?? null;
+        $data['erp_outlet_id'] = filled($validated['erp_outlet_id'] ?? null) ? $validated['erp_outlet_id'] : null;
         $data['can_close_production'] = $request->boolean('can_close_production');
 
         if (!empty($validated['password'])) {

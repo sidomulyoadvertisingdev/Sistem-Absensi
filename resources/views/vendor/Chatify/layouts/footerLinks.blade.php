@@ -9,9 +9,10 @@
         allowedFiles: {!! json_encode(config('chatify.attachments.allowed_files')) !!},
         maxUploadSize: {{ Chatify::getMaxUploadSize() }},
         pusher: {!! json_encode(config('chatify.pusher')) !!},
-        pusherAuthEndpoint: '{{route("pusher.auth")}}'
+        pusherAuthEndpoint: '{{route("pusher.auth")}}',
+        sseEndpoint: '{{route("chatify.sse")}}'
     };
     window.chatify.allAllowedExtensions = chatify.allowedImages.concat(chatify.allowedFiles);
 </script>
-<script src="{{ asset('js/chatify/utils.js') }}"></script>
-<script src="{{ asset('js/chatify/code.js') }}"></script>
+<script src="{{ asset('js/chatify/utils.js') }}?v=5"></script>
+<script src="{{ asset('js/chatify/code.js') }}?v=5"></script>

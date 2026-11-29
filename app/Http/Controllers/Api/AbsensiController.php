@@ -26,16 +26,20 @@ class AbsensiController extends Controller
     {
         $user = $request->user();
         // Tanggal WIB, bukan UTC — jam 00:00–07:00 WIB masih UTC "kemarin".
-        $today = Carbon::now(config('app.attendance_timezone'))->toDateString();
+        $now = Carbon::now(config('app.attendance_timezone'));
+        // Saat masih dalam jendela shift lintas tengah malam (mis. masuk 14:00
+        // pulang 00:00), tampilkan status periode yang sedang berjalan, bukan
+        // record tanggal kalender hari ini yang (belum) ada.
+        $tanggal = $this->recorder->resolveAbsensiDate($user, $now, 'pulang');
 
         $absensi = Absensi::where('user_id', $user->id)
-            ->whereDate('tanggal', $today)
+            ->whereDate('tanggal', $tanggal)
             ->first();
 
-        $jadwal = $user->resolveWorkSchedule($today);
+        $jadwal = $user->resolveWorkSchedule($tanggal);
 
         return response()->json([
-            'tanggal' => $today,
+            'tanggal' => $tanggal,
             'status' => $absensi?->status ?? 'belum_absen',
             // Boolean eksplisit supaya klien tidak perlu menebak dari jam.
             'is_late' => (bool) ($absensi && ($absensi->status === 'terlambat' || (int) $absensi->menit_terlambat > 0)),
@@ -154,7 +158,10 @@ class AbsensiController extends Controller
         $user = $request->user();
         // Sumber kebenaran waktu = jam server (WIB), bukan kiriman perangkat.
         $now = Carbon::now(config('app.attendance_timezone'));
-        $tanggal = $now->toDateString();
+        // Untuk shift lintas-tengah-malam (mis. masuk 14:00 pulang 00:00),
+        // aksi pulang/istirahat setelah tengah malam tetap tercatat ke tanggal
+        // hari sebelumnya — bukan membuat record baru tanggal hari itu.
+        $tanggal = $this->recorder->resolveAbsensiDate($user, $now, $request->aksi);
 
         try {
             $absensi = $this->recorder->record(
