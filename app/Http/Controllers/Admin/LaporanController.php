@@ -10,6 +10,7 @@ use App\Models\Lembur;
 use App\Models\SalaryDeductionRule;
 use App\Services\EarlyLeaveSalaryService;
 use App\Services\FinanceLogReport;
+use App\Services\ReportDownload;
 use Carbon\Carbon;
 use Barryvdh\DomPDF\Facade\Pdf;
 use Illuminate\Support\Collection;
@@ -72,12 +73,13 @@ class LaporanController extends Controller
         ]);
     }
 
-    public function exportFinanceCsv(Request $request, FinanceLogReport $report): StreamedResponse
+    public function exportFinance(Request $request, string $format, FinanceLogReport $report, ReportDownload $download): StreamedResponse
     {
         [$periode, $penempatan, $karyawanId] = $this->logFilters($request);
         $employees = User::where('role', User::ROLE_KARYAWAN);
+        $scope = $penempatan ?? 'Semua penempatan';
         if ($karyawanId !== null) {
-            $employees->whereKey($karyawanId)->firstOrFail(['id']);
+            $scope = $employees->whereKey($karyawanId)->firstOrFail(['id', 'name'])->name;
         } elseif ($penempatan !== null) {
             $employees->where('penempatan', $penempatan);
         }
@@ -86,14 +88,13 @@ class LaporanController extends Controller
             ->with($report->relations($periode))
             ->lazyById(200);
 
-        return response()->streamDownload(function () use ($report, $employees) {
-            $handle = fopen('php://output', 'w');
-            $report->writeCsv($handle, $employees);
-            fclose($handle);
-        }, 'laporan-keuangan-' . $periode->format('Y-m') . '.csv', [
-            'Content-Type' => 'text/csv; charset=UTF-8',
-            'Cache-Control' => 'private, no-store',
-        ]);
+        return $download->make(
+            $format,
+            'laporan-keuangan-'.$periode->format('Y-m'),
+            'Laporan Keuangan Karyawan',
+            $periode->locale('id')->translatedFormat('F Y').' | '.$scope,
+            $report->tables($employees),
+        );
     }
 
     private function logFilters(Request $request): array

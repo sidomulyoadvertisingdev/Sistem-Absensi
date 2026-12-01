@@ -5,11 +5,12 @@ namespace Tests\Feature;
 use App\Models\PelanggaranLog;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Tests\Support\ReadsReportWorkbooks;
 use Tests\TestCase;
 
 class LaporanKeuanganTest extends TestCase
 {
-    use RefreshDatabase;
+    use ReadsReportWorkbooks, RefreshDatabase;
 
     public function test_finance_can_review_and_export_monthly_employee_logs(): void
     {
@@ -67,7 +68,8 @@ class LaporanKeuanganTest extends TestCase
         $filters = $period + ['penempatan' => 'Toko Utara'];
         $this->actingAs($finance)->get(route('admin.laporan', $filters))
             ->assertOk()
-            ->assertSee(route('admin.laporan.keuangan.csv', $filters));
+            ->assertSee(route('admin.laporan.keuangan.export', ['format' => 'xlsx'] + $filters))
+            ->assertSee(route('admin.laporan.keuangan.export', ['format' => 'pdf'] + $filters));
         $this->get(route('admin.laporan.absensi.karyawan', $filters + ['karyawan' => $employee->id]))
             ->assertOk()
             ->assertSeeText('Log Lembur')
@@ -76,29 +78,38 @@ class LaporanKeuanganTest extends TestCase
             ->assertSeeText('Label produk tertukar')
             ->assertDontSeeText('Pelanggaran umum');
 
-        $response = $this->get(route('admin.laporan.keuangan.csv', $filters))
+        $route = 'admin.laporan.keuangan.export';
+        $response = $this->get(route($route, ['format' => 'xlsx'] + $filters))
             ->assertOk()
-            ->assertDownload('laporan-keuangan-2026-11.csv');
-        $csv = $response->streamedContent();
-        $this->assertStringNotContainsString('bukti-', $csv);
-        $this->assertStringNotContainsString('Pelanggaran umum', $csv);
-        $this->assertStringNotContainsString('2026-12-01', $csv);
+            ->assertDownload('laporan-keuangan-2026-11.xlsx');
+        $sheets = $this->workbookSheets($response->streamedContent());
+        $this->assertSame(['Absensi', 'Keterlambatan', 'Lembur', 'Kesalahan Produksi'], array_keys($sheets));
+        $this->assertSame(['2026-11-30'], array_column(array_slice($sheets['Absensi'], 4), 0));
+        $this->assertSame('12:00:00', $sheets['Absensi'][4][5]);
+        $this->assertSame(12, $sheets['Keterlambatan'][4][6]);
+        $this->assertSame(['Tidak', 'Ya'], array_column(array_slice($sheets['Lembur'], 4), 8));
+        $this->assertEmpty($sheets['Lembur'][4][6]);
+        $this->assertEquals(180, $sheets['Lembur'][5][6]);
+        $this->assertSame([0, 25000], array_column(array_slice($sheets['Kesalahan Produksi'], 4), 7));
+        $this->assertSame($input['kronologi'], $sheets['Kesalahan Produksi'][5][5]);
+        $this->assertStringContainsString('Rp 25.000', $sheets['Kesalahan Produksi'][2][0]);
+        $exported = json_encode($sheets);
+        $this->assertStringNotContainsString('bukti-', $exported);
+        $this->assertStringNotContainsString('Pelanggaran umum', $exported);
+        $this->assertStringNotContainsString('2026-12-01', $exported);
 
-        $rows = collect($this->csvRows($csv))->groupBy('Jenis Log');
-        $this->assertSame(['Absensi', 'Keterlambatan', 'Lembur', 'Kesalahan Produksi'], $rows->keys()->all());
-        $this->assertCount(1, $rows['Absensi']);
-        $this->assertSame('12:00:00', $rows['Absensi'][0]['Mulai Istirahat']);
-        $this->assertSame('12', $rows['Keterlambatan'][0]['Menit Terlambat']);
-        $this->assertSame(['Tidak', 'Ya'], $rows['Lembur']->pluck('Lembur Dihitung ke Gaji')->all());
-        $this->assertSame(['', '180'], $rows['Lembur']->pluck('Menit Lembur')->all());
-        $this->assertSame(['0', '25000'], $rows['Kesalahan Produksi']->pluck('Potongan Produksi (Rp)')->all());
-        $this->assertSame($input['kronologi'], $rows['Kesalahan Produksi'][1]['Keterangan']);
+        $all = $this->get(route($route, ['format' => 'xlsx'] + $period))->streamedContent();
+        $this->assertSame(['Dewi', 'Bima'], array_column(array_slice($this->workbookSheets($all)['Absensi'], 4), 2));
 
-        $all = $this->get(route('admin.laporan.keuangan.csv', $period))->streamedContent();
-        $this->assertSame(['Dewi', 'Bima'], collect($this->csvRows($all))->pluck('Nama Karyawan')->unique()->values()->all());
+        $selected = $this->get(route($route, ['format' => 'xlsx', 'karyawan' => $other->id] + $filters))->streamedContent();
+        $this->assertSame(['Bima'], array_column(array_slice($this->workbookSheets($selected)['Absensi'], 4), 2));
 
-        $selected = $this->get(route('admin.laporan.keuangan.csv', $filters + ['karyawan' => $other->id]))->streamedContent();
-        $this->assertSame(['Bima'], array_column($this->csvRows($selected), 'Nama Karyawan'));
+        $pdf = $this->get(route($route, ['format' => 'pdf'] + $filters))
+            ->assertOk()
+            ->assertHeader('Content-Type', 'application/pdf')
+            ->assertDownload('laporan-keuangan-2026-11.pdf');
+        $this->assertStringStartsWith('%PDF-', $pdf->streamedContent());
+        $this->get('/admin/laporan/keuangan/csv')->assertNotFound();
     }
 
     public function test_production_amount_validation_and_report_permissions(): void
@@ -118,21 +129,8 @@ class LaporanKeuanganTest extends TestCase
             'user_id' => $hr->id, 'potongan_produksi' => 10000,
         ]))->assertSessionHasErrors('user_id');
         $this->assertDatabaseCount('pelanggaran_logs', 0);
-        $this->get(route('admin.laporan.keuangan.csv'))->assertForbidden();
-    }
-
-    private function csvRows(string $content): array
-    {
-        $handle = fopen('php://temp', 'w+');
-        fwrite($handle, substr($content, 3));
-        rewind($handle);
-        $columns = fgetcsv($handle, escape: '');
-        $rows = [];
-        while (($row = fgetcsv($handle, escape: '')) !== false) {
-            $rows[] = array_combine($columns, $row);
+        foreach (['xlsx', 'pdf'] as $format) {
+            $this->get(route('admin.laporan.keuangan.export', ['format' => $format]))->assertForbidden();
         }
-        fclose($handle);
-
-        return $rows;
     }
 }

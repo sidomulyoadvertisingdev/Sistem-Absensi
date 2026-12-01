@@ -7,14 +7,14 @@
     <div class="d-flex flex-wrap justify-content-between align-items-center mb-3">
         <h4 class="mb-2">Log Karyawan</h4>
         <div class="d-flex flex-wrap">
-            <a class="btn btn-outline-success mr-2 mb-2" href="{{ route('admin.laporan.keuangan.csv', [
-                'bulan' => $bulan,
-                'tahun' => $tahun,
-                'penempatan' => $penempatanFilter,
-                'karyawan' => $karyawan?->id,
-            ]) }}">
-                <i class="fas fa-download mr-1" aria-hidden="true"></i> Ekspor Log Keuangan
-            </a>
+            @include('admin.laporan.export-options', [
+                'name' => 'admin.laporan.keuangan.export',
+                'label' => 'Log Keuangan',
+                'filters' => [
+                    'bulan' => $bulan, 'tahun' => $tahun, 'penempatan' => $penempatanFilter,
+                    'karyawan' => $karyawan?->id,
+                ],
+            ])
             <a class="btn btn-outline-secondary mb-2" href="{{ route('admin.laporan', [
                 'bulan' => $bulan,
                 'tahun' => $tahun,

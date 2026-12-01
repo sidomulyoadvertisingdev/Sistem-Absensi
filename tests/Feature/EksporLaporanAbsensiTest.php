@@ -4,11 +4,12 @@ namespace Tests\Feature;
 
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Tests\Support\ReadsReportWorkbooks;
 use Tests\TestCase;
 
 class EksporLaporanAbsensiTest extends TestCase
 {
-    use RefreshDatabase;
+    use ReadsReportWorkbooks, RefreshDatabase;
 
     public function test_attendance_menu_exports_all_employee_records_without_photos(): void
     {
@@ -39,45 +40,42 @@ class EksporLaporanAbsensiTest extends TestCase
         $this->actingAs($hr)
             ->get(route('admin.absensi'))
             ->assertOk()
-            ->assertSee(route('admin.absensi.export.csv'))
-            ->assertSeeText('Ekspor Laporan CSV');
+            ->assertSee(route('admin.absensi.export', ['format' => 'xlsx']))
+            ->assertSee(route('admin.absensi.export', ['format' => 'pdf']));
 
-        $response = $this->get(route('admin.absensi.export.csv'))
+        $response = $this->get(route('admin.absensi.export', ['format' => 'xlsx']))
             ->assertOk()
-            ->assertHeader('Content-Type', 'text/csv; charset=UTF-8')
-            ->assertDownload('laporan-absensi-' . now()->format('Y-m-d') . '.csv');
+            ->assertHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
+            ->assertDownload('laporan-absensi-' . now()->toDateString() . '.xlsx');
 
-        $csv = $response->streamedContent();
-        $this->assertStringStartsWith("\xEF\xBB\xBF", $csv);
-        $this->assertStringNotContainsString('bukti.jpg', $csv);
-        $this->assertStringNotContainsString('Admin HR', $csv);
-
-        $lines = explode("\n", trim(substr($csv, 3)));
-        $this->assertCount(23, $lines);
+        $rows = $this->workbookSheets($response->streamedContent())['Absensi'];
+        $this->assertCount(26, $rows);
         $this->assertSame([
             'Nama Karyawan', 'Tanggal', 'Jam Masuk', 'Mulai Istirahat',
             'Selesai Istirahat', 'Jam Pulang', 'Status Keterlambatan',
-        ], str_getcsv($lines[0], escape: ''));
-        $this->assertSame(
-            ["'=Nama", '2026-11-22', '', '', '', '', ''],
-            str_getcsv($lines[1], escape: ''),
-        );
-        $this->assertSame(
-            ["'=Nama", '2026-11-21', '08:00:00', '', '', '', 'Tidak Terlambat'],
-            str_getcsv($lines[2], escape: ''),
-        );
+        ], $rows[3]);
+        $this->assertSame(['=Nama', '2026-11-22'], array_slice($rows[4], 0, 2));
+        $this->assertEmpty($rows[4][6] ?? null);
+        $this->assertSame('Tidak Terlambat', $rows[5][6]);
         $this->assertSame(
             ['Dewi', '2026-11-01', '08:12:00', '12:00:00', '13:00:00', '17:00:00', 'Terlambat'],
-            str_getcsv($lines[22], escape: ''),
+            $rows[25],
         );
+        $pdf = $this->get(route('admin.absensi.export', ['format' => 'pdf']))
+            ->assertOk()
+            ->assertHeader('Content-Type', 'application/pdf')
+            ->assertDownload('laporan-absensi-' . now()->toDateString() . '.pdf');
+        $this->assertStringStartsWith('%PDF-', $pdf->streamedContent());
+        $this->get('/admin/absensi/export/csv')->assertNotFound();
     }
 
     public function test_employee_cannot_download_the_report(): void
     {
         $employee = User::factory()->create(['role' => User::ROLE_KARYAWAN]);
 
-        $this->actingAs($employee)
-            ->get(route('admin.absensi.export.csv'))
-            ->assertForbidden();
+        $this->actingAs($employee);
+        foreach (['xlsx', 'pdf'] as $format) {
+            $this->get(route('admin.absensi.export', ['format' => $format]))->assertForbidden();
+        }
     }
 }

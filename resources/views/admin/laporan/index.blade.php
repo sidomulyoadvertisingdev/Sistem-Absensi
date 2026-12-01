@@ -86,22 +86,19 @@ Rp {{ number_format($totalGajiPeriode,0,',','.') }}
 ]) }}"
 target="_blank"
 class="btn btn-danger">
-<i class="fas fa-file-pdf"></i> Export PDF
+<i class="fas fa-file-pdf"></i> PDF Rekap Gaji
 </a>
 </div>
 
 </form>
 
 <div class="d-flex flex-wrap justify-content-end mb-3">
-    <a class="btn btn-outline-success mr-2 mb-1"
-       href="{{ route('admin.laporan.keuangan.csv', [
-           'bulan' => $bulan,
-           'tahun' => $tahun,
-           'penempatan' => $penempatanFilter,
-       ]) }}">
-        <i class="fas fa-download mr-1" aria-hidden="true"></i> Ekspor Log Keuangan
-    </a>
-    <a class="btn btn-outline-primary mb-1"
+    @include('admin.laporan.export-options', [
+        'name' => 'admin.laporan.keuangan.export',
+        'label' => 'Log Keuangan',
+        'filters' => ['bulan' => $bulan, 'tahun' => $tahun, 'penempatan' => $penempatanFilter],
+    ])
+    <a class="btn btn-outline-primary mb-2"
        href="{{ route('admin.laporan.absensi', [
            'bulan' => $bulan,
            'tahun' => $tahun,

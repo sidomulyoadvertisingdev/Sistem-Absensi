@@ -30,98 +30,81 @@ class FinanceLogReport
         ];
     }
 
-    public function writeCsv($handle, iterable $employees): void
+    public function tables(iterable $employees): array
     {
-        $columns = [
-            'jenis' => 'Jenis Log',
-            'id' => 'ID Karyawan',
-            'nama' => 'Nama Karyawan',
-            'penempatan' => 'Penempatan',
-            'tanggal' => 'Tanggal',
-            'jadwal' => 'Jadwal Masuk',
-            'masuk' => 'Jam Masuk',
-            'mulai_istirahat' => 'Mulai Istirahat',
-            'selesai_istirahat' => 'Selesai Istirahat',
-            'pulang' => 'Jam Pulang',
-            'status' => 'Status',
-            'menit_telat' => 'Menit Terlambat',
-            'mulai_lembur' => 'Mulai Lembur',
-            'selesai_lembur' => 'Selesai Lembur',
-            'durasi_lembur' => 'Menit Lembur',
-            'approved' => 'Lembur Dihitung ke Gaji',
-            'lokasi' => 'Lokasi Kejadian',
-            'keterangan' => 'Keterangan',
-            'dicatat_oleh' => 'Dicatat Oleh',
-            'potongan' => 'Potongan Produksi (Rp)',
+        $identity = ['Tanggal' => 15, 'ID' => 7, 'Nama Karyawan' => 26, 'Penempatan' => 22];
+        $tables = [
+            'Absensi' => [
+                'columns' => $identity + [
+                    'Jam Masuk' => 14, 'Mulai Istirahat' => 17, 'Selesai Istirahat' => 18,
+                    'Jam Pulang' => 14, 'Status Absensi' => 17,
+                ],
+                'rows' => [],
+            ],
+            'Keterlambatan' => [
+                'columns' => $identity + ['Jadwal Masuk' => 17, 'Jam Masuk' => 15, 'Menit Terlambat' => 20],
+                'rows' => [],
+            ],
+            'Lembur' => [
+                'columns' => $identity + [
+                    'Jam Mulai' => 14, 'Jam Selesai' => 14, 'Durasi (menit)' => 17,
+                    'Status Lembur' => 16, 'Dihitung ke Gaji' => 18, 'Keterangan' => 34,
+                ],
+                'rows' => [],
+            ],
+            'Kesalahan Produksi' => [
+                'columns' => $identity + [
+                    'Lokasi Kejadian' => 23, 'Rincian Kesalahan' => 52, 'Dicatat Oleh' => 21, 'Potongan (Rp)' => 18,
+                ],
+                'currency' => 'Potongan (Rp)',
+                'rows' => [],
+            ],
         ];
-        fwrite($handle, "\xEF\xBB\xBF");
-        fputcsv($handle, array_values($columns), escape: '');
-        $emptyRow = array_fill_keys(array_keys($columns), null);
+        $totalPotongan = 0;
 
         foreach ($employees as $employee) {
-            $identity = [
-                'id' => $employee->id,
-                'nama' => $employee->name,
-                'penempatan' => $employee->penempatan,
-            ];
-            foreach ($this->employeeRows($employee) as $entry) {
-                $row = array_replace($emptyRow, $identity, $entry);
-                $cells = array_map(static function ($value) {
-                    // Cegah teks yang diinput terbaca sebagai formula spreadsheet.
-                    return is_string($value) && preg_match('/^\s*[=+@-]|^[\t\r\n]/', $value)
-                        ? "'" . $value
-                        : $value;
-                }, array_values($row));
+            $person = [$employee->id, $employee->name, $employee->penempatan];
+            foreach ($employee->absensis as $record) {
+                $date = $record->tanggal->toDateString();
+                $tables['Absensi']['rows'][] = [
+                    $date, ...$person, $record->jam_masuk, $record->istirahat_mulai,
+                    $record->istirahat_selesai, $record->jam_pulang, ucfirst($record->status),
+                ];
+                if ($record->status === 'terlambat') {
+                    $tables['Keterlambatan']['rows'][] = [
+                        $date, ...$person, $record->jadwal_snapshot['jam_masuk'] ?? null,
+                        $record->jam_masuk, $record->menit_terlambat === null ? null : (int) $record->menit_terlambat,
+                    ];
+                }
+            }
 
-                fputcsv($handle, $cells, escape: '');
+            foreach ($employee->lemburs as $record) {
+                $tables['Lembur']['rows'][] = [
+                    $record->tanggal, ...$person, $record->jam_mulai, $record->jam_selesai,
+                    $record->jam_selesai ? Lembur::durationMinutes($record->jam_mulai, $record->jam_selesai) : null,
+                    match ($record->status) {
+                        'requested', 'pending' => 'Diajukan',
+                        'finished' => 'Selesai',
+                        'approved' => 'Disetujui',
+                        'rejected' => 'Ditolak',
+                        default => ucfirst($record->status),
+                    },
+                    $record->isApprovedForPayroll() ? 'Ya' : 'Tidak',
+                    $record->keterangan,
+                ];
+            }
+
+            foreach ($employee->kesalahanProduksi as $record) {
+                $tables['Kesalahan Produksi']['rows'][] = [
+                    $record->tanggal, ...$person, $record->lokasi, $record->kronologi,
+                    $record->penanggung_jawab, $record->potongan_produksi,
+                ];
+                $totalPotongan += $record->potongan_produksi;
             }
         }
-    }
 
-    private function employeeRows(User $employee): iterable
-    {
-        foreach ($employee->absensis as $record) {
-            $entry = [
-                'jenis' => 'Absensi',
-                'tanggal' => $record->tanggal->toDateString(),
-                'jadwal' => $record->jadwal_snapshot['jam_masuk'] ?? null,
-                'masuk' => $record->jam_masuk,
-                'mulai_istirahat' => $record->istirahat_mulai,
-                'selesai_istirahat' => $record->istirahat_selesai,
-                'pulang' => $record->jam_pulang,
-                'status' => ucfirst($record->status),
-                'menit_telat' => $record->menit_terlambat,
-            ];
-            yield $entry;
+        $tables['Kesalahan Produksi']['note'] = 'Total potongan tercatat Rp '.number_format($totalPotongan, 0, ',', '.');
 
-            if ($record->status === 'terlambat') {
-                $entry['jenis'] = 'Keterlambatan';
-                yield $entry;
-            }
-        }
-
-        foreach ($employee->lemburs as $record) {
-            yield [
-                'jenis' => 'Lembur',
-                'tanggal' => $record->tanggal,
-                'status' => $record->status,
-                'mulai_lembur' => $record->jam_mulai,
-                'selesai_lembur' => $record->jam_selesai,
-                'durasi_lembur' => $record->jam_selesai ? Lembur::durationMinutes($record->jam_mulai, $record->jam_selesai) : null,
-                'approved' => $record->isApprovedForPayroll() ? 'Ya' : 'Tidak',
-                'keterangan' => $record->keterangan,
-            ];
-        }
-
-        foreach ($employee->kesalahanProduksi as $record) {
-            yield [
-                'jenis' => 'Kesalahan Produksi',
-                'tanggal' => $record->tanggal,
-                'lokasi' => $record->lokasi,
-                'keterangan' => $record->kronologi,
-                'dicatat_oleh' => $record->penanggung_jawab,
-                'potongan' => $record->potongan_produksi,
-            ];
-        }
+        return $tables;
     }
 }
