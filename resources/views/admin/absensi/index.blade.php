@@ -6,10 +6,14 @@
 <div class="container-fluid">
 
     {{-- HEADER --}}
-    <div class="d-flex justify-content-between align-items-center mb-4">
+    <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-4">
         <h1 class="mb-0">Daftar Absensi</h1>
 
-        <div class="d-flex gap-2">
+        <div class="d-flex flex-wrap gap-2">
+            <a href="{{ route('admin.absensi.export.csv') }}" class="btn btn-outline-success">
+                <i class="fas fa-download"></i> Ekspor Laporan CSV
+            </a>
+
             {{-- INPUT ABSENSI --}}
             <a href="{{ route('admin.absensi.create') }}" class="btn btn-primary">
                 <i class="fas fa-plus"></i> Input Absensi

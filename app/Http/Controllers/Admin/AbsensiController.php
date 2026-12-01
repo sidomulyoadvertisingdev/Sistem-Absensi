@@ -23,6 +23,67 @@ class AbsensiController extends Controller
         return view('admin.absensi.index', compact('data'));
     }
 
+    public function exportReportCsv(): StreamedResponse
+    {
+        return response()->streamDownload(function () {
+            $handle = fopen('php://output', 'w');
+            fwrite($handle, "\xEF\xBB\xBF");
+            fputcsv($handle, [
+                'Nama Karyawan',
+                'Tanggal',
+                'Jam Masuk',
+                'Mulai Istirahat',
+                'Selesai Istirahat',
+                'Jam Pulang',
+                'Status Keterlambatan',
+            ], escape: '');
+
+            $rows = Absensi::join('users', 'users.id', '=', 'absensis.user_id')
+                ->where('users.role', User::ROLE_KARYAWAN)
+                ->select([
+                    'absensis.id',
+                    'absensis.tanggal',
+                    'absensis.jam_masuk',
+                    'absensis.istirahat_mulai',
+                    'absensis.istirahat_selesai',
+                    'absensis.jam_pulang',
+                    'absensis.status',
+                    'absensis.terlambat',
+                    'users.name as nama',
+                ])
+                ->lazyByIdDesc(1000, 'absensis.id', 'id');
+
+            foreach ($rows as $absen) {
+                $nama = $absen->nama;
+                // Cegah nama dibaca sebagai formula saat CSV dibuka di spreadsheet.
+                if (preg_match('/^\s*[=+@-]|^[\t\r\n]/', $nama)) {
+                    $nama = "'" . $nama;
+                }
+
+                $status = match (true) {
+                    $absen->terlambat || $absen->status === 'terlambat' => 'Terlambat',
+                    filled($absen->jam_masuk) => 'Tidak Terlambat',
+                    default => '',
+                };
+
+                fputcsv($handle, [
+                    $nama,
+                    $absen->tanggal->toDateString(),
+                    $absen->jam_masuk,
+                    $absen->istirahat_mulai,
+                    $absen->istirahat_selesai,
+                    $absen->jam_pulang,
+                    $status,
+                ], escape: '');
+            }
+
+            fclose($handle);
+        }, 'laporan-absensi-' . now()->format('Y-m-d') . '.csv', [
+            'Content-Type' => 'text/csv; charset=UTF-8',
+            'Cache-Control' => 'private, no-store',
+        ]);
+    }
+
     public function create()
     {
         $users = User::orderBy('name')->get();

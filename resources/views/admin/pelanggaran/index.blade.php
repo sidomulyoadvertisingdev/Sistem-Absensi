@@ -9,6 +9,13 @@
 <a href="{{ route('admin.pelanggaran.create') }}" class="btn btn-danger mb-3">
     + Input Pelanggaran
 </a>
+<a href="{{ route('admin.pelanggaran.produksi.create') }}" class="btn btn-outline-danger mb-3">
+    + Input Kesalahan Produksi
+</a>
+
+@if (session('success'))
+    <div class="alert alert-success">{{ session('success') }}</div>
+@endif
 
 <div class="card">
 <div class="card-body table-responsive p-0">
@@ -24,6 +31,7 @@
 <th>Jenis</th>
 <th>Kategori</th>
 <th>Tindakan</th>
+<th>Potongan Produksi</th>
 <th>Penanggung Jawab</th>
 <th width="80" class="text-center">Aksi</th>
 </tr>
@@ -40,6 +48,7 @@
 <td>{{ $row->jenis_pelanggaran }}</td>
 <td>{{ $row->kategori }}</td>
 <td>{{ $row->tindakan }}</td>
+<td class="text-nowrap">{{ $row->potongan_produksi === null ? '–' : 'Rp '.number_format($row->potongan_produksi, 0, ',', '.') }}</td>
 <td>{{ $row->penanggung_jawab }}</td>
 <td class="text-center">
     <form action="{{ route('admin.pelanggaran.destroy', $row) }}"

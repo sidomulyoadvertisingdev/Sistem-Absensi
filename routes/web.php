@@ -157,6 +157,9 @@ Route::middleware(['web', 'auth', 'is_admin'])
 Route::get('/absensi', [AbsensiController::class, 'index'])
     ->name('absensi');
 
+Route::get('/absensi/export/csv', [AbsensiController::class, 'exportReportCsv'])
+    ->name('absensi.export.csv');
+
 Route::get('/absensi/create', [AbsensiController::class, 'create'])
     ->name('absensi.create');
 
@@ -214,6 +217,7 @@ Route::prefix('lokasi-absensi')->name('lokasi-absensi.')->group(function () {
         /* ================= LAPORAN ================= */
         Route::get('/laporan', [LaporanController::class, 'index'])->name('laporan');
         Route::get('/laporan/absensi', [LaporanController::class, 'absensi'])->name('laporan.absensi');
+        Route::get('/laporan/keuangan/csv', [LaporanController::class, 'exportFinanceCsv'])->name('laporan.keuangan.csv');
         Route::get('/laporan/absensi/{karyawan}', [LaporanController::class, 'absensi'])
             ->whereNumber('karyawan')
             ->name('laporan.absensi.karyawan');
@@ -325,6 +329,8 @@ Route::prefix('karyawan')->name('karyawan.')->group(function () {
             Route::get('/', [PelanggaranController::class, 'index'])->name('index');
             Route::get('/create', [PelanggaranController::class, 'create'])->name('create');
             Route::post('/', [PelanggaranController::class, 'store'])->name('store');
+            Route::get('/kesalahan-produksi', [PelanggaranController::class, 'createProductionError'])->name('produksi.create');
+            Route::post('/kesalahan-produksi', [PelanggaranController::class, 'storeProductionError'])->name('produksi.store');
             Route::get('/user/{user}', [PelanggaranController::class, 'show'])->name('riwayat');
             Route::delete('/{pelanggaran}', [PelanggaranController::class, 'destroy'])->name('destroy');
 

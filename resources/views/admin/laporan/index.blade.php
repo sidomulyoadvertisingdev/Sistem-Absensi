@@ -92,14 +92,22 @@ class="btn btn-danger">
 
 </form>
 
-<div class="d-flex justify-content-end mb-3">
-    <a class="btn btn-outline-primary"
+<div class="d-flex flex-wrap justify-content-end mb-3">
+    <a class="btn btn-outline-success mr-2 mb-1"
+       href="{{ route('admin.laporan.keuangan.csv', [
+           'bulan' => $bulan,
+           'tahun' => $tahun,
+           'penempatan' => $penempatanFilter,
+       ]) }}">
+        <i class="fas fa-download mr-1" aria-hidden="true"></i> Ekspor Log Keuangan
+    </a>
+    <a class="btn btn-outline-primary mb-1"
        href="{{ route('admin.laporan.absensi', [
            'bulan' => $bulan,
            'tahun' => $tahun,
            'penempatan' => $penempatanFilter,
        ]) }}">
-        <i class="fas fa-clipboard-list mr-1" aria-hidden="true"></i> Cari Log Absensi
+        <i class="fas fa-clipboard-list mr-1" aria-hidden="true"></i> Cari Log Karyawan
     </a>
 </div>
 
@@ -160,9 +168,9 @@ class="btn btn-danger">
         'bulan' => $bulan,
         'tahun' => $tahun,
         'penempatan' => $penempatanFilter,
-    ]) }}" aria-label="Lihat log absensi {{ $row['nama'] }}">
+    ]) }}" aria-label="Lihat log karyawan {{ $row['nama'] }}">
         {{ $row['nama'] }}
-        <span class="d-block small">Lihat log absensi <i class="fas fa-angle-right" aria-hidden="true"></i></span>
+        <span class="d-block small">Lihat log karyawan <i class="fas fa-angle-right" aria-hidden="true"></i></span>
     </a>
 </td>
 

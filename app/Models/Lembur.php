@@ -91,6 +91,12 @@ class Lembur extends Model
         });
     }
 
+    public function isApprovedForPayroll(): bool
+    {
+        return $this->status === 'approved'
+            || ($this->status === 'finished' && $this->approved_at !== null);
+    }
+
     /**
      * Scope: lembur yang MASIH MENUNGGU APPROVAL admin -- nominalnya belum
      * masuk gaji (masih pending). Tidak termasuk lembur yang sudah masuk

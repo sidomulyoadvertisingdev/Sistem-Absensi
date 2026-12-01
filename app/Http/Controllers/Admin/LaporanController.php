@@ -9,10 +9,12 @@ use App\Models\Absensi;
 use App\Models\Lembur;
 use App\Models\SalaryDeductionRule;
 use App\Services\EarlyLeaveSalaryService;
+use App\Services\FinanceLogReport;
 use Carbon\Carbon;
 use Barryvdh\DomPDF\Facade\Pdf;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
+use Symfony\Component\HttpFoundation\StreamedResponse;
 
 class LaporanController extends Controller
 {
@@ -21,21 +23,14 @@ class LaporanController extends Controller
         return view('admin.laporan.index', $this->buildLaporan($request));
     }
 
-    public function absensi(Request $request, ?User $karyawan = null)
+    public function absensi(Request $request, FinanceLogReport $report, ?User $karyawan = null)
     {
-        $filter = $request->validate([
-            'bulan' => ['nullable', 'integer', 'between:1,12'],
-            'tahun' => ['nullable', 'integer', 'between:1900,9999'],
-            'penempatan' => ['nullable', 'string', 'max:255'],
-            'karyawan' => ['nullable', 'integer', 'min:1'],
-        ]);
-
-        $bulan = (int) ($filter['bulan'] ?? now()->month);
-        $tahun = (int) ($filter['tahun'] ?? now()->year);
-        $penempatanFilter = $filter['penempatan'] ?? null;
-        if (!$karyawan && isset($filter['karyawan'])) {
+        [$periode, $penempatanFilter, $karyawanId] = $this->logFilters($request);
+        $bulan = $periode->month;
+        $tahun = $periode->year;
+        if (!$karyawan && $karyawanId !== null) {
             return redirect()->route('admin.laporan.absensi.karyawan', [
-                'karyawan' => $filter['karyawan'],
+                'karyawan' => $karyawanId,
                 'bulan' => $bulan,
                 'tahun' => $tahun,
                 'penempatan' => $penempatanFilter,
@@ -44,7 +39,6 @@ class LaporanController extends Controller
 
         abort_if($karyawan && !$karyawan->isKaryawan(), 404);
 
-        $periode = Carbon::create($tahun, $bulan, 1);
         $penempatanList = collect();
         $karyawanList = collect();
 
@@ -60,18 +54,8 @@ class LaporanController extends Controller
                 ->orderBy('name')
                 ->get(['id', 'name', 'penempatan']);
         }
-        $absensis = $karyawan
-            ? $karyawan->absensis()
-                ->whereMonth('tanggal', $bulan)
-                ->whereYear('tanggal', $tahun)
-                ->orderBy('tanggal')
-                ->orderBy('id')
-                ->get([
-                    'id', 'tanggal', 'jadwal_snapshot', 'jam_masuk', 'jam_pulang',
-                    'istirahat_mulai', 'istirahat_selesai', 'status',
-                    'menit_terlambat', 'menit_pulang_awal', 'locked',
-                ])
-            : collect();
+        $karyawan?->load($report->relations($periode));
+        $absensis = $karyawan?->absensis ?? collect();
         $recordsPerDate = $absensis->countBy(fn (Absensi $record) => $record->tanggal->toDateString());
 
         return view('admin.laporan.absensi', [
@@ -86,6 +70,46 @@ class LaporanController extends Controller
             ...$this->attendanceTotals($absensis),
             'recordsPerDate' => $recordsPerDate,
         ]);
+    }
+
+    public function exportFinanceCsv(Request $request, FinanceLogReport $report): StreamedResponse
+    {
+        [$periode, $penempatan, $karyawanId] = $this->logFilters($request);
+        $employees = User::where('role', User::ROLE_KARYAWAN);
+        if ($karyawanId !== null) {
+            $employees->whereKey($karyawanId)->firstOrFail(['id']);
+        } elseif ($penempatan !== null) {
+            $employees->where('penempatan', $penempatan);
+        }
+
+        $employees = $employees->select(['id', 'name', 'penempatan'])
+            ->with($report->relations($periode))
+            ->lazyById(200);
+
+        return response()->streamDownload(function () use ($report, $employees) {
+            $handle = fopen('php://output', 'w');
+            $report->writeCsv($handle, $employees);
+            fclose($handle);
+        }, 'laporan-keuangan-' . $periode->format('Y-m') . '.csv', [
+            'Content-Type' => 'text/csv; charset=UTF-8',
+            'Cache-Control' => 'private, no-store',
+        ]);
+    }
+
+    private function logFilters(Request $request): array
+    {
+        $filter = $request->validate([
+            'bulan' => ['nullable', 'integer', 'between:1,12'],
+            'tahun' => ['nullable', 'integer', 'between:1900,9999'],
+            'penempatan' => ['nullable', 'string', 'max:255'],
+            'karyawan' => ['nullable', 'integer', 'min:1'],
+        ]);
+
+        return [
+            Carbon::create((int) ($filter['tahun'] ?? now()->year), (int) ($filter['bulan'] ?? now()->month), 1),
+            $filter['penempatan'] ?? null,
+            isset($filter['karyawan']) ? (int) $filter['karyawan'] : null,
+        ];
     }
 
     public function exportPdf(Request $request)

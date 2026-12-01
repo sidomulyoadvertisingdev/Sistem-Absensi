@@ -1,18 +1,28 @@
 @extends('layouts.app')
 
-@section('title', 'Log Absensi Karyawan')
+@section('title', 'Log Karyawan')
 
 @section('content')
 <div class="container-fluid">
     <div class="d-flex flex-wrap justify-content-between align-items-center mb-3">
-        <h4 class="mb-2">Log Absensi Karyawan</h4>
-        <a class="btn btn-outline-secondary mb-2" href="{{ route('admin.laporan', [
-            'bulan' => $bulan,
-            'tahun' => $tahun,
-            'penempatan' => $penempatanFilter,
-        ]) }}">
-            <i class="fas fa-arrow-left mr-1" aria-hidden="true"></i> Kembali ke Laporan Gaji
-        </a>
+        <h4 class="mb-2">Log Karyawan</h4>
+        <div class="d-flex flex-wrap">
+            <a class="btn btn-outline-success mr-2 mb-2" href="{{ route('admin.laporan.keuangan.csv', [
+                'bulan' => $bulan,
+                'tahun' => $tahun,
+                'penempatan' => $penempatanFilter,
+                'karyawan' => $karyawan?->id,
+            ]) }}">
+                <i class="fas fa-download mr-1" aria-hidden="true"></i> Ekspor Log Keuangan
+            </a>
+            <a class="btn btn-outline-secondary mb-2" href="{{ route('admin.laporan', [
+                'bulan' => $bulan,
+                'tahun' => $tahun,
+                'penempatan' => $penempatanFilter,
+            ]) }}">
+                <i class="fas fa-arrow-left mr-1" aria-hidden="true"></i> Kembali ke Laporan Gaji
+            </a>
+        </div>
     </div>
 
     @if (!$karyawan)
@@ -83,6 +93,7 @@
                 </dl>
             </div>
             <div class="card-body table-responsive p-0">
+                <h6 class="px-3 pt-3">Absensi dan Keterlambatan</h6>
                 <table class="table table-sm table-bordered mb-0">
                     <thead class="thead-light">
                         <tr>
@@ -154,6 +165,8 @@
                 </table>
             </div>
         </div>
+
+        @include('admin.laporan.log-lembur-produksi')
     @endif
 </div>
 @endsection

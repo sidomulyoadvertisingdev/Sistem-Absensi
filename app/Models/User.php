@@ -119,6 +119,16 @@ class User extends Authenticatable
         return $this->hasMany(Absensi::class, 'user_id');
     }
 
+    public function lemburs(): HasMany
+    {
+        return $this->hasMany(Lembur::class);
+    }
+
+    public function kesalahanProduksi(): HasMany
+    {
+        return $this->hasMany(PelanggaranLog::class)->whereNotNull('potongan_produksi');
+    }
+
     /**
      * 📆 JADWAL KERJA
      */

@@ -30,6 +30,43 @@ class PelanggaranController extends Controller
         ]);
     }
 
+    public function createProductionError()
+    {
+        return view('admin.pelanggaran.kesalahan-produksi', [
+            'users' => User::where('role', User::ROLE_KARYAWAN)->orderBy('name')->get(['id', 'name', 'penempatan']),
+        ]);
+    }
+
+    public function storeProductionError(Request $request)
+    {
+        $input = $request->validate([
+            'tanggal' => ['required', 'date_format:Y-m-d'],
+            'user_id' => ['required', 'integer'],
+            'lokasi' => ['nullable', 'string', 'max:255'],
+            'kronologi' => ['required', 'string', 'max:1000'],
+            'potongan_produksi' => ['required', 'integer', 'min:0', 'max:4294967295'],
+        ]);
+
+        $user = User::where('role', User::ROLE_KARYAWAN)->find($input['user_id']);
+        if (!$user) {
+            return back()->withErrors(['user_id' => 'Pilih karyawan yang terdaftar.'])->withInput();
+        }
+
+        $user->kesalahanProduksi()->create([
+            'tanggal' => $input['tanggal'],
+            'jabatan' => $user->jabatan ?: '-',
+            'lokasi' => $input['lokasi'] ?? ($user->penempatan ?: '-'),
+            'kode_pelanggaran' => 'KESALAHAN_PRODUKSI',
+            'jenis_pelanggaran' => 'Kesalahan Produksi',
+            'kategori' => 'Produksi',
+            'kronologi' => $input['kronologi'],
+            'potongan_produksi' => $input['potongan_produksi'],
+            'penanggung_jawab' => $request->user()->name,
+        ]);
+
+        return redirect()->route('admin.pelanggaran.index')->with('success', 'Kesalahan produksi berhasil dicatat.');
+    }
+
     public function store(Request $request)
     {
         $request->validate([

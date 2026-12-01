@@ -19,6 +19,11 @@ class PelanggaranLog extends Model
         'tindakan',
         'catatan',
         'penanggung_jawab',
+        'potongan_produksi',
+    ];
+
+    protected $casts = [
+        'potongan_produksi' => 'integer',
     ];
 
     public function user()
