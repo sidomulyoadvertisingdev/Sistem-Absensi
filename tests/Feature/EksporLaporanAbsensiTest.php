@@ -11,8 +11,9 @@ class EksporLaporanAbsensiTest extends TestCase
 {
     use ReadsReportWorkbooks, RefreshDatabase;
 
-    public function test_attendance_menu_exports_all_employee_records_without_photos(): void
+    public function test_attendance_menu_exports_employee_records_only_from_the_selected_month(): void
     {
+        $this->travelTo(now()->setDate(2026, 12, 1));
         $hr = User::factory()->create(['role' => User::ROLE_HRD, 'name' => 'Admin HR']);
         $employee = User::factory()->create(['role' => User::ROLE_KARYAWAN, 'name' => 'Dewi']);
         $other = User::factory()->create(['role' => User::ROLE_KARYAWAN, 'name' => '=Nama']);
@@ -34,38 +35,57 @@ class EksporLaporanAbsensiTest extends TestCase
             ]);
         }
         $other->absensis()->create(['tanggal' => '2026-11-22', 'status' => 'izin']);
+        $employee->absensis()->create(['tanggal' => '2026-10-31', 'status' => 'hadir']);
+        $employee->absensis()->create(['tanggal' => '2026-11-30', 'status' => 'hadir']);
+        $employee->absensis()->create(['tanggal' => '2026-12-01', 'status' => 'hadir']);
         $hr->absensis()->create(['tanggal' => '2026-11-01', 'status' => 'hadir']);
 
         $this->withoutVite();
         $this->actingAs($hr)
             ->get(route('admin.absensi'))
             ->assertOk()
+            ->assertSee('name="periode" type="month"', false)
+            ->assertSee('value="2026-12"', false)
             ->assertSee(route('admin.absensi.export', ['format' => 'xlsx']))
             ->assertSee(route('admin.absensi.export', ['format' => 'pdf']));
 
-        $response = $this->get(route('admin.absensi.export', ['format' => 'xlsx']))
+        $response = $this->get(route('admin.absensi.export', ['format' => 'xlsx', 'periode' => '2026-11']))
             ->assertOk()
             ->assertHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
-            ->assertDownload('laporan-absensi-' . now()->toDateString() . '.xlsx');
+            ->assertDownload('laporan-absensi-2026-11.xlsx');
 
         $rows = $this->workbookSheets($response->streamedContent())['Absensi'];
-        $this->assertCount(26, $rows);
+        $this->assertCount(27, $rows);
+        $this->assertSame('November 2026 | Semua karyawan', $rows[1][0]);
         $this->assertSame([
             'Nama Karyawan', 'Tanggal', 'Jam Masuk', 'Mulai Istirahat',
             'Selesai Istirahat', 'Jam Pulang', 'Status Keterlambatan',
         ], $rows[3]);
-        $this->assertSame(['=Nama', '2026-11-22'], array_slice($rows[4], 0, 2));
-        $this->assertEmpty($rows[4][6] ?? null);
-        $this->assertSame('Tidak Terlambat', $rows[5][6]);
+        $this->assertSame(['Dewi', '2026-11-30'], array_slice($rows[4], 0, 2));
+        $this->assertSame(['=Nama', '2026-11-22'], array_slice($rows[5], 0, 2));
+        $this->assertEmpty($rows[5][6] ?? null);
+        $this->assertSame('Tidak Terlambat', $rows[6][6]);
         $this->assertSame(
             ['Dewi', '2026-11-01', '08:12:00', '12:00:00', '13:00:00', '17:00:00', 'Terlambat'],
-            $rows[25],
+            $rows[26],
         );
-        $pdf = $this->get(route('admin.absensi.export', ['format' => 'pdf']))
+        $pdf = $this->get(route('admin.absensi.export', ['format' => 'pdf', 'periode' => '2026-11']))
             ->assertOk()
             ->assertHeader('Content-Type', 'application/pdf')
-            ->assertDownload('laporan-absensi-' . now()->toDateString() . '.pdf');
+            ->assertDownload('laporan-absensi-2026-11.pdf');
         $this->assertStringStartsWith('%PDF-', $pdf->streamedContent());
+
+        $currentMonth = $this->get(route('admin.absensi.export', ['format' => 'xlsx']))
+            ->assertOk()
+            ->assertDownload('laporan-absensi-2026-12.xlsx');
+        $this->assertSame(
+            ['2026-12-01'],
+            array_column(array_slice($this->workbookSheets($currentMonth->streamedContent())['Absensi'], 4), 1),
+        );
+        $this->from(route('admin.absensi'))
+            ->get(route('admin.absensi.export', ['format' => 'xlsx', 'periode' => '2026-13']))
+            ->assertRedirect(route('admin.absensi'))
+            ->assertSessionHasErrors('periode');
         $this->get('/admin/absensi/export/csv')->assertNotFound();
     }
 

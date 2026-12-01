@@ -24,10 +24,20 @@ class AbsensiController extends Controller
         return view('admin.absensi.index', compact('data'));
     }
 
-    public function exportReport(string $format, ReportDownload $download): StreamedResponse
+    public function exportReport(Request $request, string $format, ReportDownload $download): StreamedResponse
     {
+        $filter = $request->validate(
+            ['periode' => ['sometimes', 'required', 'date_format:Y-m']],
+            ['periode.required' => 'Pilih bulan laporan.', 'periode.date_format' => 'Masukkan bulan dan tahun yang valid.'],
+        );
+        $periode = Carbon::createFromFormat('!Y-m', $filter['periode'] ?? now()->format('Y-m'));
+
         $rows = Absensi::join('users', 'users.id', '=', 'absensis.user_id')
             ->where('users.role', User::ROLE_KARYAWAN)
+            ->whereBetween('absensis.tanggal', [
+                $periode->toDateString(),
+                $periode->copy()->endOfMonth()->toDateTimeString(),
+            ])
             ->orderByDesc('absensis.tanggal')
             ->orderByDesc('absensis.id')
             ->select([
@@ -47,7 +57,10 @@ class AbsensiController extends Controller
             ]);
 
         return $download->make(
-            $format, 'laporan-absensi-'.now()->toDateString(), 'Laporan Absensi', 'Seluruh riwayat | Semua karyawan',
+            $format,
+            'laporan-absensi-'.$periode->format('Y-m'),
+            'Laporan Absensi',
+            $periode->locale('id')->translatedFormat('F Y').' | Semua karyawan',
             ['Absensi' => [
                 'columns' => [
                     'Nama Karyawan' => 30, 'Tanggal' => 15, 'Jam Masuk' => 14,

@@ -10,11 +10,6 @@
         <h1 class="mb-0">Daftar Absensi</h1>
 
         <div class="d-flex flex-wrap align-items-start gap-2">
-            @include('admin.laporan.export-options', [
-                'name' => 'admin.absensi.export',
-                'label' => 'Laporan Absensi',
-                'filters' => [],
-            ])
             {{-- INPUT ABSENSI --}}
             <a href="{{ route('admin.absensi.create') }}" class="btn btn-primary">
                 <i class="fas fa-plus"></i> Input Absensi
@@ -49,6 +44,28 @@
     @if(session('error'))
         <div class="alert alert-danger">{{ session('error') }}</div>
     @endif
+
+    <div class="card">
+        <div class="card-body py-3">
+            <form method="GET" action="{{ route('admin.absensi.export', ['format' => 'xlsx']) }}">
+                <label for="periode-ekspor" class="mb-2">Bulan Laporan Absensi</label>
+                <div class="d-flex flex-wrap align-items-center">
+                    <input id="periode-ekspor" name="periode" type="month" class="form-control w-auto mr-2 mb-2 @error('periode') is-invalid @enderror"
+                           value="{{ old('periode', now()->format('Y-m')) }}" required>
+                    <button type="submit" class="btn btn-outline-success mr-2 mb-2">
+                        <i class="fas fa-file-excel mr-1" aria-hidden="true"></i> Ekspor Excel
+                    </button>
+                    <button type="submit" class="btn btn-outline-danger mb-2"
+                            formaction="{{ route('admin.absensi.export', ['format' => 'pdf']) }}">
+                        <i class="fas fa-file-pdf mr-1" aria-hidden="true"></i> Ekspor PDF
+                    </button>
+                </div>
+                @error('periode')
+                    <p class="text-danger small mb-0" role="alert">{{ $message }}</p>
+                @enderror
+            </form>
+        </div>
+    </div>
 
     {{-- TABLE --}}
     <div class="card">
