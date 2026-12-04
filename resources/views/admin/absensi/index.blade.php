@@ -51,7 +51,9 @@
                 <label for="periode-ekspor" class="mb-2">Bulan Laporan Absensi</label>
                 <div class="d-flex flex-wrap align-items-center">
                     <input id="periode-ekspor" name="periode" type="month" class="form-control w-auto mr-2 mb-2 @error('periode') is-invalid @enderror"
-                           value="{{ old('periode', now()->format('Y-m')) }}" required>
+                           value="{{ old('periode', $periode->format('Y-m')) }}" required>
+                    <button type="submit" class="btn btn-primary mr-2 mb-2"
+                            formaction="{{ route('admin.absensi') }}">Tampilkan</button>
                     <button type="submit" class="btn btn-outline-success mr-2 mb-2">
                         <i class="fas fa-file-excel mr-1" aria-hidden="true"></i> Ekspor Excel
                     </button>
@@ -60,6 +62,9 @@
                         <i class="fas fa-file-pdf mr-1" aria-hidden="true"></i> Ekspor PDF
                     </button>
                 </div>
+                @unless($hasExportRows)
+                    <p class="text-muted small mb-0">Tidak ada catatan absensi karyawan di bulan yang sedang ditampilkan.</p>
+                @endunless
                 @error('periode')
                     <p class="text-danger small mb-0" role="alert">{{ $message }}</p>
                 @enderror

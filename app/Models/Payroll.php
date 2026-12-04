@@ -2,101 +2,29 @@
 
 namespace App\Models;
 
-use Illuminate\Database\Eloquent\Factories\HasFactory;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
-use Carbon\Carbon;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
 class Payroll extends Model
 {
-    use HasFactory;
+    protected $fillable = ['user_id', 'bulan', 'tahun', 'total_gaji', 'status', 'paid_at', 'paid_by', 'details'];
 
-    /**
-     * ===============================
-     * TABLE NAME
-     * ===============================
-     */
-    protected $table = 'payrolls';
-
-    /**
-     * ===============================
-     * MASS ASSIGNMENT
-     * ===============================
-     */
-    protected $fillable = [
-        'user_id',
-        'periode',        // format: YYYY-MM (contoh: 2026-01)
-        'total_gaji',
-        'dibayar_pada',
-    ];
-
-    /**
-     * ===============================
-     * CASTING
-     * ===============================
-     */
     protected $casts = [
-        'total_gaji'   => 'decimal:2',
-        'dibayar_pada' => 'datetime',
+        'total_gaji' => 'decimal:2',
+        'paid_at' => 'datetime',
+        'details' => 'array',
     ];
 
-    /**
-     * ===============================
-     * RELATION
-     * ===============================
-     */
-    public function user()
+    public function scopeForPeriod(Builder $query, string $period): Builder
     {
-        return $this->belongsTo(User::class);
+        [$year, $month] = explode('-', $period);
+
+        return $query->where('tahun', (int) $year)->where('bulan', (int) $month);
     }
 
-    /**
-     * ===============================
-     * HELPER: CEK SUDAH DIBAYAR
-     * ===============================
-     */
-    public function isPaid(): bool
+    public function payer(): BelongsTo
     {
-        return !is_null($this->dibayar_pada);
-    }
-
-    /**
-     * ===============================
-     * HELPER: FORMAT PERIODE
-     * ===============================
-     */
-    public function getPeriodeLabelAttribute(): string
-    {
-        return Carbon::createFromFormat('Y-m', $this->periode)
-            ->translatedFormat('F Y');
-    }
-
-    /**
-     * ===============================
-     * SCOPE: PERIODE
-     * ===============================
-     */
-    public function scopePeriode($query, string $periode)
-    {
-        return $query->where('periode', $periode);
-    }
-
-    /**
-     * ===============================
-     * SCOPE: SUDAH DIBAYAR
-     * ===============================
-     */
-    public function scopePaid($query)
-    {
-        return $query->whereNotNull('dibayar_pada');
-    }
-
-    /**
-     * ===============================
-     * SCOPE: BELUM DIBAYAR
-     * ===============================
-     */
-    public function scopeUnpaid($query)
-    {
-        return $query->whereNull('dibayar_pada');
+        return $this->belongsTo(User::class, 'paid_by');
     }
 }

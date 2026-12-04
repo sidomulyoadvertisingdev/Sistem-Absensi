@@ -169,6 +169,10 @@ class="btn btn-danger">
         {{ $row['nama'] }}
         <span class="d-block small">Lihat log karyawan <i class="fas fa-angle-right" aria-hidden="true"></i></span>
     </a>
+    @if($row['employment_ended_on']?->format('Y-m') === sprintf('%04d-%02d', $tahun, $bulan))
+        <small class="d-block">Gaji akhir · {{ $row['is_paid'] ? 'Sudah dibayar' : 'Belum dibayar' }}</small>
+        <small class="d-block text-muted">Terakhir kerja {{ $row['employment_ended_on']->format('d-m-Y') }}</small>
+    @endif
 </td>
 
 <td>{{ $row['hari_hadir'] ?? 0 }}</td>

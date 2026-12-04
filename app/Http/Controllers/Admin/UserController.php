@@ -4,6 +4,8 @@ namespace App\Http\Controllers\Admin;
 
 use App\Http\Controllers\Controller;
 use App\Models\User;
+use App\Services\PayrollService;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Hash;
 use Symfony\Component\HttpFoundation\StreamedResponse;
@@ -110,15 +112,37 @@ class UserController extends Controller
             ->with('success', 'Data karyawan berhasil diperbarui');
     }
 
-    public function destroy($id)
+    public function endEmployment(Request $request, int $id, PayrollService $payroll)
     {
-        User::where('role', User::ROLE_KARYAWAN)
-            ->findOrFail($id)
-            ->delete();
+        $today = now(config('app.attendance_timezone'))->toDateString();
+        $data = $request->validate([
+            'employment_ended_on' => ['required', 'date_format:Y-m-d', 'before_or_equal:'.$today],
+            'employment_end_reason' => ['required', 'in:resign,diberhentikan'],
+        ]);
 
-        return redirect()
-            ->route('admin.karyawan.index')
-            ->with('success', 'Data karyawan berhasil dihapus');
+        $ended = DB::transaction(function () use ($id, $data, $payroll) {
+            $user = User::where('role', User::ROLE_KARYAWAN)->lockForUpdate()->findOrFail($id);
+            if ($user->employmentEnded()) {
+                return false;
+            }
+
+            $user->forceFill($data)->setRememberToken(null);
+            $user->save();
+            $user->tokens()->delete();
+            if (config('session.driver') === 'database') {
+                DB::connection(config('session.connection'))->table(config('session.table'))
+                    ->where('user_id', $user->id)->delete();
+            }
+
+            $payroll->finalizeEmployment($user);
+
+            return true;
+        });
+
+        return redirect()->route('admin.karyawan.index')->with(
+            $ended ? 'success' : 'warning',
+            $ended ? 'Masa kerja diakhiri dan akses karyawan dinonaktifkan.' : 'Masa kerja karyawan sudah diakhiri.'
+        );
     }
 
     /*
@@ -252,6 +276,10 @@ class UserController extends Controller
 
     public function demoteToUser(User $user)
     {
+        if ($user->employmentEnded()) {
+            return back()->with('warning', 'Riwayat karyawan yang sudah keluar tetap disimpan.');
+        }
+
         if ($user->isAdmin()) {
             return back()->with('error', 'Admin tidak bisa diturunkan');
         }

@@ -99,6 +99,7 @@ class User extends Authenticatable
     */
     protected $casts = [
         'email_verified_at' => 'datetime',
+        'employment_ended_on' => 'date',
         'password' => 'hashed', // Laravel 10+
         'admin_permissions' => 'array',
         'erp_outlet_id' => 'integer',
@@ -252,6 +253,22 @@ class User extends Authenticatable
     public function isHrd(): bool
     {
         return $this->role === self::ROLE_HRD;
+    }
+
+    public function payrolls(): HasMany
+    {
+        return $this->hasMany(Payroll::class);
+    }
+
+    public function scopeEmployedDuring($query, Carbon $date)
+    {
+        return $query->where(fn ($query) => $query->whereNull('employment_ended_on')
+            ->orWhere('employment_ended_on', '>=', $date->copy()->startOfMonth()->toDateString()));
+    }
+
+    public function employmentEnded(): bool
+    {
+        return $this->employment_ended_on !== null;
     }
 
     public function isKaryawan(): bool

@@ -30,6 +30,10 @@ class AuthController extends Controller
             ], 401);
         }
 
+        if ($user->employmentEnded()) {
+            return response()->json(['success' => false, 'message' => 'Akun karyawan sudah dinonaktifkan.'], 403);
+        }
+
         // ambil client type (WAJIB beda tiap frontend)
         $tokenName = $request->header('X-Client-Type', 'web');
 

@@ -202,7 +202,7 @@ Route::prefix('lokasi-absensi')->name('lokasi-absensi.')->group(function () {
         Route::get('/gaji', [UserSalaryController::class, 'index'])->name('gaji');
         Route::get('/gaji/{user}/edit', [UserSalaryController::class, 'edit'])->name('gaji.edit');
         Route::post('/gaji/{user}', [UserSalaryController::class, 'update'])->name('gaji.update');
-        Route::get('/gaji/{user}/slip/pdf', [UserSalaryController::class, 'slipPdf'])->name('gaji.slip.pdf');
+        Route::get('/gaji/{user}/slip/pdf', [PayrollController::class, 'exportPdf'])->name('gaji.slip.pdf');
 
         /* ================= DETAIL GAJI & PAYROLL ================= */
         Route::get('/gaji/{user}/detail', [PayrollController::class, 'show'])
@@ -278,8 +278,9 @@ Route::prefix('karyawan')->name('karyawan.')->group(function () {
     Route::put('/{id}', [UserController::class, 'update'])
         ->name('update');
 
-    Route::delete('/{id}', [UserController::class, 'destroy'])
-        ->name('destroy');
+    Route::post('/{id}/akhiri-kerja', [UserController::class, 'endEmployment'])
+        ->whereNumber('id')
+        ->name('end-employment');
 });
 
         /* ================= JOBS ================= */

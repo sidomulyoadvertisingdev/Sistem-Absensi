@@ -12,14 +12,14 @@ class BroadcastAuth
     {
         // Aplikasi mobile: Bearer token (Sanctum). Pastikan $request->user()
         // pada callback channel di routes/channels.php ikut memakai guard ini.
-        if (Auth::guard('sanctum')->check()) {
+        if (Auth::guard('sanctum')->user()?->employmentEnded() === false) {
             Auth::shouldUse('sanctum');
 
             return $next($request);
         }
 
         // Panel admin (browser): sesi/cookie.
-        if (Auth::guard('web')->check()) {
+        if (Auth::guard('web')->user()?->employmentEnded() === false) {
             Auth::shouldUse('web');
 
             return $next($request);

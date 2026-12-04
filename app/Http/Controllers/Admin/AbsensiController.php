@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Admin;
 
 use App\Http\Controllers\Controller;
 use Illuminate\Http\Request;
+use Illuminate\Database\Eloquent\Builder;
 use App\Models\Absensi;
 use App\Models\User;
 use App\Services\AttendanceRecorder;
@@ -14,30 +15,27 @@ use Symfony\Component\HttpFoundation\StreamedResponse;
 
 class AbsensiController extends Controller
 {
-    public function index()
+    public function index(Request $request)
     {
-        $data = Absensi::with('user')
-            ->orderBy('tanggal', 'desc')
-            ->orderBy('id', 'desc')
-            ->paginate(20);
+        $periode = $this->reportMonth($request);
+        $data = $this->attendanceInMonth($this->employeeAttendance(), $periode)
+            ->select('absensis.*')
+            ->with('user')
+            ->orderByDesc('absensis.tanggal')
+            ->orderByDesc('absensis.id')
+            ->paginate(20)
+            ->appends(['periode' => $periode->format('Y-m')]);
 
-        return view('admin.absensi.index', compact('data'));
+        $hasExportRows = $data->total() > 0;
+
+        return view('admin.absensi.index', compact('data', 'periode', 'hasExportRows'));
     }
 
     public function exportReport(Request $request, string $format, ReportDownload $download): StreamedResponse
     {
-        $filter = $request->validate(
-            ['periode' => ['sometimes', 'required', 'date_format:Y-m']],
-            ['periode.required' => 'Pilih bulan laporan.', 'periode.date_format' => 'Masukkan bulan dan tahun yang valid.'],
-        );
-        $periode = Carbon::createFromFormat('!Y-m', $filter['periode'] ?? now()->format('Y-m'));
+        $periode = $this->reportMonth($request);
 
-        $rows = Absensi::join('users', 'users.id', '=', 'absensis.user_id')
-            ->where('users.role', User::ROLE_KARYAWAN)
-            ->whereBetween('absensis.tanggal', [
-                $periode->toDateString(),
-                $periode->copy()->endOfMonth()->toDateTimeString(),
-            ])
+        $rows = $this->attendanceInMonth($this->employeeAttendance(), $periode)
             ->orderByDesc('absensis.tanggal')
             ->orderByDesc('absensis.id')
             ->select([
@@ -70,6 +68,37 @@ class AbsensiController extends Controller
                 'rows' => $rows,
             ]],
         );
+    }
+
+    private function reportMonth(Request $request): Carbon
+    {
+        $filter = $request->validate(
+            ['periode' => ['sometimes', 'required', 'date_format:Y-m']],
+            ['periode.required' => 'Pilih bulan laporan.', 'periode.date_format' => 'Masukkan bulan dan tahun yang valid.'],
+        );
+
+        if (isset($filter['periode'])) {
+            return Carbon::createFromFormat('!Y-m', $filter['periode']);
+        }
+
+        $today = now(config('app.attendance_timezone'));
+        $latest = $this->employeeAttendance()
+            ->where('absensis.tanggal', '<', $today->copy()->addDay()->toDateString())
+            ->max('absensis.tanggal');
+
+        return $latest ? Carbon::parse($latest)->startOfMonth() : $today->startOfMonth();
+    }
+
+    private function employeeAttendance(): Builder
+    {
+        return Absensi::join('users', 'users.id', '=', 'absensis.user_id')
+            ->where('users.role', User::ROLE_KARYAWAN);
+    }
+
+    private function attendanceInMonth(Builder $query, Carbon $periode): Builder
+    {
+        return $query->where('absensis.tanggal', '>=', $periode->toDateString())
+            ->where('absensis.tanggal', '<', $periode->copy()->addMonth()->toDateString());
     }
 
     public function create()
@@ -121,6 +150,10 @@ class AbsensiController extends Controller
             Carbon::createFromFormat('!Y-m-d H:i', $request->tanggal . ' ' . $request->jam, config('app.attendance_timezone')),
             $request->aksi
         );
+
+        if ($user->employment_ended_on?->lt(Carbon::parse($tanggal)->startOfDay())) {
+            return back()->withInput()->withErrors(['tanggal' => 'Tanggal absensi melewati tanggal terakhir kerja karyawan.']);
+        }
 
         $absensi = Absensi::findOrNewForDate($user->id, $tanggal);
 
@@ -187,7 +220,7 @@ class AbsensiController extends Controller
                     ->where('name', 'LIKE', $nama)
                     ->first();
 
-                if (!$user) {
+                if (!$user || $user->employment_ended_on?->lt(Carbon::parse($tanggal)->startOfDay())) {
                     $gagal++;
                     continue;
                 }

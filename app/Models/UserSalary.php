@@ -168,17 +168,20 @@ class UserSalary extends Model
      */
     public function isPaidFor(string $bulanYm): bool
     {
-        return $this->is_paid === true
-            && $this->payroll_period === $bulanYm;
+        return ($this->is_paid && $this->payroll_period === $bulanYm)
+            || $this->user->payrolls()->forPeriod($bulanYm)->where('status', 'dibayar')->exists();
     }
 
     /**
      * Cek periode training terhadap bulan payroll.
      */
-    public function getTrainingWindowForPeriod(CarbonInterface $periodDate): array
+    public function getTrainingWindowForPeriod(CarbonInterface $periodDate, ?CarbonInterface $lastDay = null): array
     {
         $periodStart = Carbon::parse($periodDate)->startOfMonth()->startOfDay();
         $periodEnd = Carbon::parse($periodDate)->endOfMonth()->endOfDay();
+        if ($lastDay && $lastDay->lt($periodEnd)) {
+            $periodEnd = Carbon::parse($lastDay)->endOfDay();
+        }
         $daysInPeriod = (int) $periodStart->daysInMonth;
 
         $default = [
@@ -233,9 +236,10 @@ class UserSalary extends Model
      */
     public function calculateTrainingDeduction(
         float $salaryKotor,
-        CarbonInterface $periodDate
+        CarbonInterface $periodDate,
+        ?CarbonInterface $lastDay = null
     ): array {
-        $training = $this->getTrainingWindowForPeriod($periodDate);
+        $training = $this->getTrainingWindowForPeriod($periodDate, $lastDay);
 
         if (!$training['active']) {
             return array_merge($training, [

@@ -13,7 +13,7 @@ class RedirectIfAuthenticated
      */
     public function handle(Request $request, Closure $next, ...$guards): Response
     {
-        if (auth()->check()) {
+        if (auth()->check() && !auth()->user()->employmentEnded()) {
             return redirect()->route('admin.dashboard');
         }
 

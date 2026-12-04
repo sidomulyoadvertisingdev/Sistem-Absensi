@@ -6,15 +6,14 @@ use App\Http\Controllers\Controller;
 use Illuminate\Http\Request;
 use App\Models\User;
 use App\Models\Absensi;
-use App\Models\Lembur;
+
 use App\Models\SalaryDeductionRule;
-use App\Services\EarlyLeaveSalaryService;
+use App\Services\PayrollService;
 use App\Services\FinanceLogReport;
 use App\Services\ReportDownload;
 use Carbon\Carbon;
 use Barryvdh\DomPDF\Facade\Pdf;
 use Illuminate\Support\Collection;
-use Illuminate\Support\Facades\DB;
 use Symfony\Component\HttpFoundation\StreamedResponse;
 
 class LaporanController extends Controller
@@ -26,7 +25,7 @@ class LaporanController extends Controller
 
     public function absensi(Request $request, FinanceLogReport $report, ?User $karyawan = null)
     {
-        [$periode, $penempatanFilter, $karyawanId] = $this->logFilters($request);
+        [$periode, $penempatanFilter, $karyawanId] = $this->logFilters($request, $karyawan?->id, preferAvailableMonth: true);
         $bulan = $periode->month;
         $tahun = $periode->year;
         if (!$karyawan && $karyawanId !== null) {
@@ -75,7 +74,7 @@ class LaporanController extends Controller
 
     public function exportFinance(Request $request, string $format, FinanceLogReport $report, ReportDownload $download): StreamedResponse
     {
-        [$periode, $penempatan, $karyawanId] = $this->logFilters($request);
+        [$periode, $penempatan, $karyawanId] = $this->logFilters($request, preferAvailableMonth: true);
         $employees = User::where('role', User::ROLE_KARYAWAN);
         $scope = $penempatan ?? 'Semua penempatan';
         if ($karyawanId !== null) {
@@ -97,7 +96,7 @@ class LaporanController extends Controller
         );
     }
 
-    private function logFilters(Request $request): array
+    private function logFilters(Request $request, ?int $employeeId = null, bool $preferAvailableMonth = false): array
     {
         $filter = $request->validate([
             'bulan' => ['nullable', 'integer', 'between:1,12'],
@@ -106,11 +105,23 @@ class LaporanController extends Controller
             'karyawan' => ['nullable', 'integer', 'min:1'],
         ]);
 
-        return [
-            Carbon::create((int) ($filter['tahun'] ?? now()->year), (int) ($filter['bulan'] ?? now()->month), 1),
-            $filter['penempatan'] ?? null,
-            isset($filter['karyawan']) ? (int) $filter['karyawan'] : null,
-        ];
+        $penempatan = $filter['penempatan'] ?? null;
+        $karyawanId = $employeeId ?? (isset($filter['karyawan']) ? (int) $filter['karyawan'] : null);
+        $today = now(config('app.attendance_timezone'));
+        $period = Carbon::create((int) ($filter['tahun'] ?? $today->year), (int) ($filter['bulan'] ?? $today->month), 1);
+
+        if ($preferAvailableMonth && !isset($filter['bulan']) && !isset($filter['tahun'])) {
+            $latest = Absensi::where('tanggal', '<', $today->copy()->addDay()->toDateString())
+                ->whereHas('user', fn ($query) => $query->where('role', User::ROLE_KARYAWAN)
+                    ->when($karyawanId !== null, fn ($query) => $query->whereKey($karyawanId))
+                    ->when($karyawanId === null && $penempatan !== null, fn ($query) => $query->where('penempatan', $penempatan)))
+                ->max('tanggal');
+            if ($latest) {
+                $period = Carbon::parse($latest)->startOfMonth();
+            }
+        }
+
+        return [$period, $penempatan, $karyawanId];
     }
 
     public function exportPdf(Request $request)
@@ -131,243 +142,35 @@ class LaporanController extends Controller
 
     private function buildLaporan(Request $request): array
     {
-        $bulan = (int) ($request->bulan ?? date('m'));
-        $tahun = (int) ($request->tahun ?? date('Y'));
-        $hariKerjaStandar = 26;
-
-        // 🔥 FILTER TEMPAT
-        $penempatanFilter = $request->penempatan;
-
-        $usersQuery = User::with('salary')
-            ->where('role', User::ROLE_KARYAWAN);
-
-        if (!empty($penempatanFilter)) {
-            $usersQuery->where('penempatan', $penempatanFilter);
-        }
-
-        $users = $usersQuery
+        [$period, $penempatanFilter] = $this->logFilters($request);
+        $bulan = $period->month;
+        $tahun = $period->year;
+        $payroll = app(PayrollService::class);
+        $periodYm = $period->format('Y-m');
+        $users = User::with(['salary', 'payrolls' => fn ($query) => $query->forPeriod($periodYm)])
+            ->where('role', User::ROLE_KARYAWAN)
+            ->employedDuring($period)
+            ->when($penempatanFilter !== null, fn ($query) => $query->where('penempatan', $penempatanFilter))
             ->orderBy('name')
             ->get();
-
-        // daftar tempat untuk dropdown filter
-        $penempatanList = User::whereNotNull('penempatan')
-            ->distinct()
-            ->pluck('penempatan');
-
+        $penempatanList = User::whereNotNull('penempatan')->distinct()->pluck('penempatan');
         $rules = SalaryDeductionRule::where('aktif', true)->get();
-
         $laporan = [];
-        $no = 1;
 
         foreach ($users as $user) {
-
-            $salary = $user->salary;
-            if (!$salary || !$salary->aktif) continue;
-
-            /*
-            ================= ABSENSI
-            */
-
-            $absensis = Absensi::where('user_id', $user->id)
-                ->whereMonth('tanggal', $bulan)
-                ->whereYear('tanggal', $tahun)
-                ->get();
-
-            ['hariHadir' => $presensi, 'hariTelat' => $hariTelat, 'menitTelat' => $menitTerlambat] =
-                $this->attendanceTotals($absensis);
-            $hariKerjaMasuk = $presensi;
-
-            $hariNormal     = min($presensi, $hariKerjaStandar);
-            $hariTambahan   = max($presensi - $hariKerjaStandar, 0);
-            $hariTidakMasuk = max($hariKerjaStandar - $hariNormal, 0);
-
-            /*
-            ================= TUNJANGAN
-            */
-
-            $tunjangan = [
-                'tunjangan_umum'      => (float) ($salary->tunjangan_umum ?? 0),
-                'tunjangan_transport' => (float) ($salary->tunjangan_transport ?? 0),
-                'tunjangan_thr'       => (float) ($salary->tunjangan_thr ?? 0),
-                'tunjangan_kesehatan' => (float) ($salary->tunjangan_kesehatan ?? 0),
-            ];
-
-            $totalTunjangan = array_sum($tunjangan);
-            $totalGajiMaster = (float) ($salary->gaji_pokok ?? 0) + $totalTunjangan;
-
-            /*
-            ================= GAJI
-            */
-
-            $gajiPerHari = (float) $salary->getGajiHarian($hariKerjaStandar);
-
-            $earlyLeaveSalary = app(EarlyLeaveSalaryService::class)->calculate(
-                user: $user,
-                absensis: $absensis,
-                gajiPerHari: $gajiPerHari,
-                bulan: $bulan,
-                tahun: $tahun,
-                hariKerjaStandar: $hariKerjaStandar
-            );
-
-            $gajiNormal = (float) $earlyLeaveSalary['gaji_normal'];
-            $gajiTambahan = (float) $earlyLeaveSalary['gaji_tambahan'];
-            $hariKerjaSetara = (float) $earlyLeaveSalary['hari_kerja_setara'];
-            $jumlahIzinPulangAwal = (int) $earlyLeaveSalary['jumlah_izin_pulang_awal'];
-            $potonganIzinPulangAwal = (float) $earlyLeaveSalary['potongan_izin_pulang_awal'];
-
-            /*
-            ================= LEMBUR
-            */
-
-            $totalJamLembur = Lembur::approvedForPayroll()
-                ->where('user_id', $user->id)
-                ->whereMonth('tanggal', $bulan)
-                ->whereYear('tanggal', $tahun)
-                ->get()
-                ->sum(fn ($l) => $l->durasi_jam);
-
-            $uangLembur = $totalJamLembur * (float) ($salary->lembur_per_jam ?? 0);
-
-            /*
-            ================= BONUS JOB
-            */
-
-            $bonusJob = DB::table('job_todo_user')
-                ->join('job_todos', 'job_todos.id', '=', 'job_todo_user.job_todo_id')
-                ->where('job_todo_user.user_id', $user->id)
-                ->where('job_todo_user.status', 'completed')
-                ->whereMonth('job_todo_user.completed_at', $bulan)
-                ->whereYear('job_todo_user.completed_at', $tahun)
-                ->sum('job_todos.bonus');
-
-            /*
-            ================= SALARY KOTOR
-            */
-
-            $salaryKotor =
-                $gajiNormal +
-                $gajiTambahan +
-                $uangLembur +
-                $bonusJob;
-
-            if ($salary->include_tunjangan) {
-                $salaryKotor += $totalTunjangan;
+            if (!$payroll->hasPayroll($user, $periodYm)) {
+                continue;
             }
-
-            /*
-            ================= RULE ENGINE POTONGAN
-            */
-
-            $totalPotongan = 0;
-            $potonganTelat = 0;
-            $potonganTraining = 0;
-
-            foreach ($rules as $rule) {
-
-                if (!$rule->isApplicableForPenempatan($user->penempatan)) continue;
-
-                $base = match ($rule->base_source) {
-
-                    'gaji_pokok' =>
-                        (float) ($salary->gaji_pokok ?? 0),
-
-                    'tunjangan' =>
-                        collect($rule->tunjangan_items ?? [])
-                            ->sum(fn ($item) => $tunjangan[$item] ?? 0),
-
-                    default =>
-                        $salaryKotor,
-                };
-
-                if ($base <= 0) continue;
-
-                if ($rule->condition_type === 'terlambat') {
-
-                    $trigger = $rule->condition_value ?? 1;
-
-                    if ($hariTelat < $trigger) continue;
-
-                    if ($rule->max_minutes &&
-                        $menitTerlambat < $rule->max_minutes) continue;
-
-                    $nilai = $rule->calculate($base);
-
-                    $potonganTelat += $nilai;
-                    $totalPotongan += $nilai;
-                }
-
-                if ($rule->condition_type === 'off_day') {
-
-                    if ($hariTidakMasuk <= 0) continue;
-
-                    $nilai = $rule->calculate($base);
-
-                    $totalPotongan += $nilai;
-                }
-            }
-
-            $trainingInfo = $salary->calculateTrainingDeduction(
-                $salaryKotor,
-                Carbon::create($tahun, $bulan, 1)
-            );
-
-            $potonganTraining = (float) ($trainingInfo['deduction_nominal'] ?? 0);
-            $totalPotongan += $potonganTraining;
-
-            /*
-            ================= FINAL
-            */
-
-            $gajiDiterima = max($salaryKotor - $totalPotongan, 0);
-
-            /*
-            ================= OUTPUT
-            */
 
             $laporan[] = [
-
-                'no' => $no++,
+                'no' => count($laporan) + 1,
                 'user_id' => $user->id,
-
                 'toko' => $user->penempatan ?? '-',
                 'nama' => $user->name,
-
-                'hari_hadir'       => $presensi,
-                'hari_kerja_masuk' => $hariKerjaMasuk,
-                'hari_kerja_setara'=> $hariKerjaSetara,
-                'hari_normal'      => $hariNormal,
-                'hari_tambahan'    => $hariTambahan,
-                'hari_telat'       => $hariTelat,
-                'hari_tidak_masuk' => $hariTidakMasuk,
-                'menit_telat'      => $menitTerlambat,
-
-                'gaji_pokok'   => (float) ($salary->gaji_pokok ?? 0),
-                'gaji_per_hari'=> $gajiPerHari,
-                'total_tunjangan' => $totalTunjangan,
-                'total_gaji_master' => $totalGajiMaster,
-
-                'gaji_bruto' => $gajiNormal,
-                'gaji_bonus' => $gajiTambahan,
-
-                'tunjangan_umum'      => $tunjangan['tunjangan_umum'],
-                'tunjangan_transport' => $tunjangan['tunjangan_transport'],
-                'tunjangan_thr'       => $tunjangan['tunjangan_thr'],
-                'tunjangan_kesehatan' => $tunjangan['tunjangan_kesehatan'],
-
-                'lembur'    => $uangLembur,
-                'bonus_job' => $bonusJob,
-
-                'potongan_telat' => $potonganTelat,
-                'potongan_training' => $potonganTraining,
-                'potongan_izin_pulang_awal' => $potonganIzinPulangAwal,
-                'jumlah_izin_pulang_awal' => $jumlahIzinPulangAwal,
-                'total_potongan' => $totalPotongan,
-                'training_aktif' => (bool) ($trainingInfo['active'] ?? false),
-                'training_hari' => (int) ($trainingInfo['overlap_days'] ?? 0),
-
-                'salary_kotor'  => $salaryKotor,
-                'gaji_diterima' => $gajiDiterima,
+                'employment_ended_on' => $user->employment_ended_on,
+                'is_paid' => $user->payrolls->first()?->status === 'dibayar'
+                    || ($user->salary?->is_paid && $user->salary->payroll_period === $periodYm),
+                ...$payroll->summary($user, $period, $rules),
             ];
         }
 

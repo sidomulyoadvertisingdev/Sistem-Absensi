@@ -57,12 +57,18 @@
                 @forelse($users as $user)
                     @php
                         $salary = $user->salary;
-                        $isPaidThisMonth = $salary
-                            && $salary->is_paid
-                            && $salary->payroll_period === $bulan;
+                        $payroll = $user->payrolls->first();
+                        $hasPayroll = $salary?->aktif || $payroll?->details !== null;
+                        $isPaidThisMonth = $payroll?->status === 'dibayar'
+                            || ($salary?->is_paid && $salary->payroll_period === $bulan);
                     @endphp
                     <tr>
-                        <td>{{ $user->name }}</td>
+                        <td>
+                            {{ $user->name }}
+                            @if($user->employmentEnded())
+                                <small class="d-block text-muted">Terakhir kerja {{ $user->employment_ended_on->format('d-m-Y') }}</small>
+                            @endif
+                        </td>
 
                         <td class="text-right">Rp {{ number_format($salary->gaji_pokok ?? 0,0,',','.') }}</td>
                         <td class="text-right">Rp {{ number_format($salary->tunjangan_umum ?? 0,0,',','.') }}</td>
@@ -72,7 +78,7 @@
 
                         {{-- STATUS BAYAR (PER PERIODE) --}}
                         <td class="text-center">
-                            @if(!$salary || !$salary->aktif)
+                            @if(!$hasPayroll && !$isPaidThisMonth)
                                 <span class="badge badge-secondary">Belum Diatur</span>
                             @elseif($isPaidThisMonth)
                                 <span class="badge badge-success">
@@ -95,7 +101,7 @@
 
                                 <div class="dropdown-menu dropdown-menu-right">
 
-                                    @if($salary && $salary->aktif)
+                                    @if($hasPayroll)
                                         <a class="dropdown-item"
                                            href="{{ route('admin.gaji.detail', [$user->id, 'bulan' => $bulan]) }}">
                                             <i class="fas fa-eye text-info"></i> Detail Gaji
@@ -107,7 +113,7 @@
                                         <i class="fas fa-cog text-primary"></i> Atur Gaji
                                     </a>
 
-                                    @if($isPaidThisMonth)
+                                    @if($isPaidThisMonth && $hasPayroll)
                                         <a class="dropdown-item"
                                            target="_blank"
                                            href="{{ route('admin.gaji.slip.pdf', [$user->id, 'bulan' => $bulan]) }}">

@@ -193,6 +193,9 @@ $totalGajiMaster = $row['total_gaji_master'] ?? (
 
 <td class="nama">
 {{ $row['nama'] ?? '-' }}
+@if($row['employment_ended_on']?->format('Y-m') === sprintf('%04d-%02d', $tahun, $bulan))
+    <br>Gaji akhir {{ $row['employment_ended_on']->format('d-m-Y') }}<br>{{ $row['is_paid'] ? 'Sudah dibayar' : 'Belum dibayar' }}
+@endif
 </td>
 
 <td>{{ $hariKerja }}</td>

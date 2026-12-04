@@ -34,7 +34,7 @@ class LoginController extends Controller
             'password' => ['required'],
         ]);
 
-        if (!Auth::attempt($credentials, $request->boolean('remember'))) {
+        if (!Auth::attempt($credentials + ['employment_ended_on' => null], $request->boolean('remember'))) {
             return back()
                 ->withErrors(['email' => 'Email atau password salah'])
                 ->withInput();

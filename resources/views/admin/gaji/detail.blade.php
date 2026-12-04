@@ -38,12 +38,19 @@
     </div>
 </div>
 
+@error('bulan')
+    <div class="alert alert-danger">{{ $message }}</div>
+@enderror
+@if($user->employment_ended_on?->format('Y-m') === $bulan)
+    <div class="alert alert-info">Gaji akhir sampai {{ $user->employment_ended_on->format('d-m-Y') }}.</div>
+@endif
+
 {{-- ================= INFO PEMBAYARAN ================= --}}
 @if($isPaid)
 <div class="alert alert-success">
     <strong>Pembayaran:</strong><br>
-    Tanggal: {{ optional($salary->paid_at)->format('d M Y H:i') }}<br>
-    Oleh: {{ optional($salary->payer)->name ?? 'Admin' }}
+    Tanggal {{ $paidAt?->format('d M Y H:i') ?? '-' }}<br>
+    Oleh {{ $payer?->name ?? 'Admin' }}
 </div>
 @endif
 

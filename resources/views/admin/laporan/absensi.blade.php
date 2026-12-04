@@ -77,6 +77,9 @@
             <div class="card-header">
                 <h5 class="mb-1">{{ $karyawan->name }}</h5>
                 <div class="text-muted small">{{ $periode->translatedFormat('F Y') }} · {{ $karyawan->penempatan ?: 'Tanpa penempatan' }}</div>
+                @if($karyawan->employmentEnded())
+                    <div class="text-muted small">Terakhir kerja {{ $karyawan->employment_ended_on->format('d-m-Y') }}</div>
+                @endif
                 <dl class="d-flex flex-wrap mb-0 mt-3 small">
                     <div class="mr-4 mb-1">
                         <dt>Hadir di rekap</dt>

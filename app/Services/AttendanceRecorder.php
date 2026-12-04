@@ -113,6 +113,12 @@ class AttendanceRecorder
         bool $enforceGeofence = false,
         ?float $accuracy = null
     ): Absensi {
+        if ($user->employment_ended_on?->lt(Carbon::parse($tanggal)->startOfDay())) {
+            throw \Illuminate\Validation\ValidationException::withMessages([
+                'tanggal' => 'Tanggal absensi melewati tanggal terakhir kerja karyawan.',
+            ]);
+        }
+
         $jamNormalized = $this->normalizeJamInput($jam);
 
         if (!$jamNormalized) {

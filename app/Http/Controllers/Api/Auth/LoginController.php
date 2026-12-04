@@ -27,6 +27,10 @@ class LoginController extends Controller
             ], 401);
         }
 
+        if ($user->employmentEnded()) {
+            return response()->json(['success' => false, 'message' => 'Akun karyawan sudah dinonaktifkan.'], 403);
+        }
+
         // hapus token lama (aman untuk absensi)
         $user->tokens()->delete();
 

@@ -10,8 +10,10 @@ class FinanceLogReport
 {
     public function relations(Carbon $periode): array
     {
-        $dates = [$periode->toDateString(), $periode->copy()->endOfMonth()->toDateTimeString()];
-        $monthly = fn ($query) => $query->whereBetween('tanggal', $dates)
+        $start = $periode->copy()->startOfMonth();
+        $end = $start->copy()->addMonth();
+        $monthly = fn ($query) => $query->where('tanggal', '>=', $start->toDateString())
+            ->where('tanggal', '<', $end->toDateString())
             ->orderBy('tanggal')
             ->orderBy('id');
 

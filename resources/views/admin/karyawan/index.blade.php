@@ -50,6 +50,7 @@
                         <th>Jabatan</th>
                         <th>Penempatan</th>
                         <th>Tgl Daftar</th>
+                        <th>Status Kerja</th>
                         <th width="120">Aksi</th>
                     </tr>
                 </thead>
@@ -64,28 +65,41 @@
                         <td>
                             <span class="badge badge-info">{{ $user->penempatan }}</span>
                         </td>
-                        <td>{{ optional($user->created_at)->format('d-m-Y') }}</td>
+                        <td>{{ $user->created_at?->format('d-m-Y') }}</td>
+                        <td>
+                            @if($user->employmentEnded())
+                                <span class="badge badge-secondary">{{ $user->employment_end_reason === 'resign' ? 'Mengundurkan diri' : 'Diberhentikan' }}</span>
+                                <small class="d-block">Terakhir kerja {{ $user->employment_ended_on->format('d-m-Y') }}</small>
+                            @else
+                                <span class="badge badge-success">Aktif</span>
+                            @endif
+                        </td>
                         <td>
                             <a href="{{ route('admin.karyawan.edit', $user->id) }}"
                                class="btn btn-warning btn-sm">
                                 <i class="fas fa-edit"></i>
                             </a>
 
-                            <form action="{{ route('admin.karyawan.destroy', $user->id) }}"
-                                  method="POST"
-                                  class="d-inline"
-                                  onsubmit="return confirm('Hapus karyawan \"{{ $user->name }}\"? Semua data terkait juga akan terpengaruh.')">
-                                @csrf
-                                @method('DELETE')
-                                <button class="btn btn-danger btn-sm">
-                                    <i class="fas fa-trash"></i>
-                                </button>
-                            </form>
+                            @unless($user->employmentEnded())
+                                <a class="btn btn-outline-danger btn-sm" href="{{ route('admin.karyawan.edit', $user->id) }}#akhiri-kerja">
+                                    Akhiri Kerja
+                                </a>
+                            @else
+                                @if(auth()->user()->hasAdminPermission('gaji'))
+                                    <a class="btn btn-outline-primary btn-sm" href="{{ route('admin.gaji', ['bulan' => $user->employment_ended_on->format('Y-m')]) }}">Gaji</a>
+                                @endif
+                                @if(auth()->user()->hasAdminPermission('laporan'))
+                                    <a class="btn btn-outline-secondary btn-sm" href="{{ route('admin.laporan.absensi.karyawan', [
+                                        'karyawan' => $user->id, 'bulan' => $user->employment_ended_on->month,
+                                        'tahun' => $user->employment_ended_on->year,
+                                    ]) }}">Log</a>
+                                @endif
+                            @endunless
                         </td>
                     </tr>
                 @empty
                     <tr>
-                        <td colspan="8" class="text-center text-muted">
+                        <td colspan="9" class="text-center text-muted">
                             Data kosong
                         </td>
                     </tr>

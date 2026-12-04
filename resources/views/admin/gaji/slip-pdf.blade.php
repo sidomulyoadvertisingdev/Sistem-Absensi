@@ -92,10 +92,10 @@ $potonganTelatNominal = $potonganTelatNominal ?? 0;
 $potonganTrainingNominal = $potonganTrainingNominal ?? 0;
 $trainingInfo = $trainingInfo ?? [];
 
-$tunjUmum = $salary->tunjangan_umum ?? 0;
-$tunjTransport = $salary->tunjangan_transport ?? 0;
-$tunjThr = $salary->tunjangan_thr ?? 0;
-$tunjSehat = $salary->tunjangan_kesehatan ?? 0;
+$tunjUmum = $tunjanganDibayar['tunjangan_umum'] ?? 0;
+$tunjTransport = $tunjanganDibayar['tunjangan_transport'] ?? 0;
+$tunjThr = $tunjanganDibayar['tunjangan_thr'] ?? 0;
+$tunjSehat = $tunjanganDibayar['tunjangan_kesehatan'] ?? 0;
 
 $jobBonus = $jobBonus ?? collect();
 @endphp
@@ -118,6 +118,9 @@ $jobBonus = $jobBonus ?? collect();
 <td class="header-title">
 CV. Sidomulyo Advertising<br>
 SLIP GAJI — {{ $periode }}
+@if($user->employment_ended_on && $user->employment_ended_on->translatedFormat('F Y') === $periode)
+    <div class="note">Tanggal terakhir kerja {{ $user->employment_ended_on->format('d-m-Y') }}</div>
+@endif
 </td>
 
 <td width="80"></td>
@@ -208,12 +211,6 @@ SLIP GAJI — {{ $periode }}
 </tr>
 
 </table>
-
-@if(empty($salary->include_tunjangan))
-<div class="note">
-* Tunjangan hanya ditampilkan — tidak dihitung dalam gaji diterima.
-</div>
-@endif
 
 </div>
 

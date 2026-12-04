@@ -166,5 +166,37 @@
 
     </form>
 
+    @unless($user->employmentEnded())
+        <div class="card border-danger mt-4" id="akhiri-kerja">
+            <div class="card-body">
+                <h5 class="card-title float-none">Akhiri Masa Kerja</h5>
+                <p>Akses login langsung dinonaktifkan. Tanggal terakhir kerja masih dihitung dalam gaji akhir dan riwayat absensi tetap tersedia.</p>
+                <form action="{{ route('admin.karyawan.end-employment', $user->id) }}" method="POST"
+                      onsubmit="return confirm('Akhiri masa kerja dan nonaktifkan akses login karyawan ini?')">
+                    @csrf
+                    <div class="form-row">
+                        <div class="form-group col-md-4">
+                            <label for="employment_ended_on">Tanggal terakhir kerja</label>
+                            <input type="date" id="employment_ended_on" name="employment_ended_on" class="form-control"
+                                   value="{{ old('employment_ended_on', now(config('app.attendance_timezone'))->toDateString()) }}"
+                                   max="{{ now(config('app.attendance_timezone'))->toDateString() }}" required>
+                            @error('employment_ended_on') <small class="text-danger">{{ $message }}</small> @enderror
+                        </div>
+                        <div class="form-group col-md-4">
+                            <label for="employment_end_reason">Alasan</label>
+                            <select id="employment_end_reason" name="employment_end_reason" class="form-control" required>
+                                <option value="">Pilih alasan</option>
+                                <option value="resign" @selected(old('employment_end_reason') === 'resign')>Mengundurkan diri</option>
+                                <option value="diberhentikan" @selected(old('employment_end_reason') === 'diberhentikan')>Diberhentikan</option>
+                            </select>
+                            @error('employment_end_reason') <small class="text-danger">{{ $message }}</small> @enderror
+                        </div>
+                    </div>
+                    <button type="submit" class="btn btn-danger">Akhiri Masa Kerja</button>
+                </form>
+            </div>
+        </div>
+    @endunless
+
 </div>
 @endsection

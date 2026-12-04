@@ -89,6 +89,24 @@ class EksporLaporanAbsensiTest extends TestCase
         $this->get('/admin/absensi/export/csv')->assertNotFound();
     }
 
+    public function test_export_defaults_to_the_latest_month_with_attendance_and_honors_an_empty_selection(): void
+    {
+        $this->withoutVite();
+        $this->travelTo(now()->setDate(2026, 12, 4));
+        $hr = User::factory()->create(['role' => User::ROLE_HRD]);
+        $employee = User::factory()->create(['role' => User::ROLE_KARYAWAN, 'name' => 'Dewi']);
+        $employee->absensis()->create(['tanggal' => '2026-11-30', 'jam_masuk' => '08:00:00', 'status' => 'hadir']);
+
+        $this->actingAs($hr)->get(route('admin.absensi'))->assertOk()->assertSee('value="2026-11"', false);
+        $download = $this->get(route('admin.absensi.export', ['format' => 'xlsx']))
+            ->assertDownload('laporan-absensi-2026-11.xlsx');
+        $rows = $this->workbookSheets($download->streamedContent())['Absensi'];
+        $this->assertSame(['Dewi', '2026-11-30'], array_slice($rows[4], 0, 2));
+
+        $this->get(route('admin.absensi', ['periode' => '2026-12']))->assertOk()
+            ->assertSeeText('Tidak ada catatan absensi karyawan di bulan yang sedang ditampilkan.');
+    }
+
     public function test_employee_cannot_download_the_report(): void
     {
         $employee = User::factory()->create(['role' => User::ROLE_KARYAWAN]);
