@@ -98,7 +98,11 @@ class LaporanKeuanganTest extends TestCase
         $this->assertStringNotContainsString('Pelanggaran umum', $exported);
         $this->assertStringNotContainsString('2026-12-01', $exported);
 
-        $all = $this->get(route($route, ['format' => 'xlsx'] + $period))->streamedContent();
+        $allFilters = $period + ['penempatan' => '', 'karyawan' => ''];
+        $all = $this->get(route($route, ['format' => 'xlsx'] + $allFilters))
+            ->assertOk()
+            ->assertDownload('laporan-keuangan-2026-11.xlsx')
+            ->streamedContent();
         $this->assertSame(['Dewi', 'Bima'], array_column(array_slice($this->workbookSheets($all)['Absensi'], 4), 2));
 
         $selected = $this->get(route($route, ['format' => 'xlsx', 'karyawan' => $other->id] + $filters))->streamedContent();

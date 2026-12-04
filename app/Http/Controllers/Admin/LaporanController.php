@@ -105,8 +105,8 @@ class LaporanController extends Controller
             'karyawan' => ['nullable', 'integer', 'min:1'],
         ]);
 
-        $penempatan = $filter['penempatan'] ?? null;
-        $karyawanId = $employeeId ?? (isset($filter['karyawan']) ? (int) $filter['karyawan'] : null);
+        $penempatan = filled($filter['penempatan'] ?? null) ? $filter['penempatan'] : null;
+        $karyawanId = $employeeId ?? (filled($filter['karyawan'] ?? null) ? (int) $filter['karyawan'] : null);
         $today = now(config('app.attendance_timezone'));
         $period = Carbon::create((int) ($filter['tahun'] ?? $today->year), (int) ($filter['bulan'] ?? $today->month), 1);
 
